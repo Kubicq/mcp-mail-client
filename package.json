@@ -1,7 +1,7 @@
 {
   "name": "mcp-mail-client",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "bin": {
     "mcp-mail-client": "dist/cli/index.js",
