@@ -41,6 +41,11 @@ V **Nastavení → Upravit** u účtu dále nastavíš:
 - **Oprávnění AI** (viz [kapitola 8](#8-ai-připojení-chat-a-oprávnění)),
 - **Otestovat připojení** a **Odebrat účet** (na serveru zůstane vše, smaže se jen lokální kopie).
 
+Úplně dole v Nastavení je **O aplikaci**: verze, autor, licence, datum sestavení, odkazy na GitHub, nejnovější
+vydání a návod, kontrola aktualizací a tlačítko pro otevření složky s daty. Číslo verze je i dole v levém panelu;
+když vyjde nová verze, objeví se u něj upozornění. Nejnovější instalátor je vždy na
+<https://github.com/Kubicq/mcp-mail-client/releases/latest>.
+
 ---
 
 ## 2. Okno aplikace
@@ -69,6 +74,10 @@ V **Nastavení → Upravit** u účtu dále nastavíš:
 - **Seznam zpráv:** nahoře hledání a přepínače *Nepřečtené*, *★* (s hvězdičkou) a sponka (s přílohou).
   Hledání nerozlišuje velikost písmen ani diakritiku. Přepínač **Všude** hledá ve všech složkách.
 - **Štítky:** kliknutím na štítek v panelu nebo u zprávy uvidíš poštu s tímto štítkem ze všech složek.
+- **Velikosti a rozložení:** okraje mezi postranním panelem, seznamem, zprávou a chatem jdou táhnout myší
+  (dvojklik na okraj vrátí výchozí velikost). Tlačítko **◫ / ⬒** vedle filtrů přepíná, jestli je zpráva
+  **vedle** seznamu (sloupce), nebo **pod** ním (pak táhnutím měníš výšku seznamu). Totéž je v Nastavení → Vzhled
+  → *Rozložení pošty*, kde jsou i **Výchozí velikosti**. Aplikace si vše pamatuje.
 
 ---
 

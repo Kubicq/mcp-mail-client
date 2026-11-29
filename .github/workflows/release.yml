@@ -23,8 +23,14 @@ jobs:
         shell: bash
         run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
       - run: npm run dist:win
+      # Same installer under a fixed name, so .../releases/latest/download/MCP-Mail-Client-Setup.exe
+      # always downloads the newest version.
+      - name: Installer under a fixed name
+        shell: bash
+        run: cp release/MCP-Mail-Client-Setup-*.exe release/MCP-Mail-Client-Setup.exe
       - uses: softprops/action-gh-release@v3
         with:
           files: |
             release/MCP-Mail-Client-Setup-*.exe
+            release/MCP-Mail-Client-Setup.exe
           generate_release_notes: true

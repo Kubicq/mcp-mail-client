@@ -8,6 +8,7 @@ import type { AnnotationPatch, ApprovalStatus } from '../core/ai-store.js';
 import type { Account, AccountSettings, AiPolicy, NewAccountInput, SearchQuery, SendInput } from '../core/types.js';
 import { mcpToken } from '../mcp/transport.js';
 import type { ChatContext, ChatService } from './chat.js';
+import { appInfo, checkForUpdate } from './about.js';
 
 export interface McpInfo {
   url: string | null;
@@ -127,6 +128,12 @@ export function createApi(
       if (r.canceled || !r.filePath) return null;
       writeFileSync(r.filePath, a.content);
       return r.filePath;
+    },
+    appInfo: () => appInfo(core.dataDir),
+    checkForUpdate: () => checkForUpdate(),
+    openDataDir: async () => {
+      const err = await shell.openPath(core.dataDir);
+      if (err) throw new Error(err);
     },
     setNativeTheme: (mode: 'system' | 'light' | 'dark') => {
       nativeTheme.themeSource = mode;

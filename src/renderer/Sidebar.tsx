@@ -88,6 +88,9 @@ export function Sidebar(p: {
   onSync: () => void;
   chatOpen: boolean;
   onToggleChat: () => void;
+  version?: string;
+  updateAvailable?: string | null;
+  onAbout: () => void;
 }) {
   const isMail = p.view.kind === 'mail' && !p.mailbox.tag;
   const [collapsed, toggle] = useCollapsed();
@@ -205,6 +208,12 @@ export function Sidebar(p: {
         {item('Pokyny a pravidla', '📋', p.view.kind === 'playbook', () => p.onView({ kind: 'playbook' }), undefined, 'Pokyny pro AI a automatická pravidla pošty')}
         {item('Aktivita AI', '◎', p.view.kind === 'activity', () => p.onView({ kind: 'activity' }))}
         {item('Nastavení', '⚙', p.view.kind === 'settings', () => p.onView({ kind: 'settings' }))}
+        {p.version && (
+          <button className="version-link" onClick={p.onAbout} title="O aplikaci">
+            MCP Mail Client {p.version}
+            {p.updateAvailable && <span className="pill update">nová {p.updateAvailable}</span>}
+          </button>
+        )}
       </div>
     </nav>
   );

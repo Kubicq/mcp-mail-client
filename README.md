@@ -11,7 +11,7 @@ daná oprávnění pro každý účet, odeslání může čekat na tvé schvále
 
 **Uživatelský návod:** [NAVOD.md](NAVOD.md)
 
-**Verze:** 0.3.0 · jádro, MCP server, desktopová aplikace, pokyny a pravidla hotové; instalátor z GitHub Releases.
+**Verze:** 0.3.1 · jádro, MCP server, desktopová aplikace, pokyny a pravidla hotové; instalátor z GitHub Releases.
 
 ---
 
@@ -29,7 +29,7 @@ daná oprávnění pro každý účet, odeslání může čekat na tvé schvále
 | **Organizace** | Nabídka na pravý klik, přesuny, archiv, spam, štítky s barvami, „Vše od odesílatele“ jednorázově pro adresu nebo doménu. |
 | **Koš** | Delete přesouvá do koše, v koši maže trvale; automatické vyprazdňování po 7–90 dnech, „Vysypat koš“. |
 | **Pravidla** | Podmínky (od, komu, předmět, text, příloha) → přesun, přečteno, hvězdička, štítek. Běží samy na novou poštu, i bez AI. |
-| **Vzhled** | Světlý / tmavý / podle systému, klávesové zkratky jako v Gmailu. |
+| **Vzhled** | Světlý / tmavý / podle systému; rozložení ve sloupcích nebo pod sebou, šířky a výšky panelů nastavitelné tažením; klávesové zkratky jako v Gmailu. |
 
 ### AI (přes MCP)
 
@@ -54,13 +54,22 @@ daná oprávnění pro každý účet, odeslání může čekat na tvé schvále
 
 ## Instalace (Windows)
 
-1. Na stránce **Releases** tohoto repozitáře stáhni nejnovější `MCP-Mail-Client-Setup-<verze>.exe` a spusť ho.
+**Nejnovější verze vždy na stejném odkazu:**
+
+- stránka vydání: <https://github.com/Kubicq/mcp-mail-client/releases/latest>
+- přímé stažení instalátoru: <https://github.com/Kubicq/mcp-mail-client/releases/latest/download/MCP-Mail-Client-Setup.exe>
+  (od verze 0.3.1; u starších vydání má soubor v názvu číslo verze)
+
+1. Stáhni instalátor (odkaz výše, nebo `MCP-Mail-Client-Setup-<verze>.exe` na stránce **Releases**) a spusť ho.
 2. Instalátor není digitálně podepsaný, takže Windows SmartScreen může ukázat „Systém Windows ochránil váš počítač“.
    Klikni na **Další informace → Přesto spustit**.
 3. Po spuštění přidej účet v Nastavení: stačí e-mail a heslo, servery se zjistí samy.
 
 Jak aplikaci používat (pošta, pravidla, AI, klávesové zkratky, řešení potíží) popisuje
 **[uživatelský návod](NAVOD.md)**.
+
+Verzi, autora, odkazy a kontrolu aktualizací najdeš v aplikaci v **Nastavení → O aplikaci** (verze je i dole
+v levém panelu a když vyjde nová, objeví se u ní upozornění).
 
 Node.js ani nic dalšího instalovat nemusíš. Data (účty, cache pošty, šifrovaná hesla, pokyny, pravidla) leží
 v `%APPDATA%\emailApp` (původní pracovní název aplikace), odinstalace je nesmaže.

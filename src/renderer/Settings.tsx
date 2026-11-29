@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type AccountView } from './api.js';
 import { TRASH_RETENTION } from './util.js';
+import { DEFAULT_LAYOUT, setLayout, useLayout } from './layout.js';
 import type { AiPermissionLevel } from '../core/types.js';
 import { getTheme, setTheme, type ThemeMode } from './theme.js';
 import { HtmlBody } from './Reader.js';
@@ -423,6 +424,125 @@ function McpCard({ guard }: { guard: Guard }) {
   );
 }
 
+function AboutCard({ guard }: { guard: Guard }) {
+  const [info, setInfo] = useState<Awaited<ReturnType<typeof api.appInfo>> | null>(null);
+  const [update, setUpdate] = useState<Awaited<ReturnType<typeof api.checkForUpdate>> | null>(null);
+  const [checking, setChecking] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    setUpdate((await guard(api.checkForUpdate())) ?? null);
+    setChecking(false);
+  };
+  useEffect(() => {
+    void guard(api.appInfo()).then((i) => i && setInfo(i));
+    void check();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!info) return null;
+  const open = (url: string) => void guard(api.openExternal(url));
+  const built = info.builtAt ? new Date(info.builtAt).toLocaleString('cs-CZ', { dateStyle: 'long', timeStyle: 'short' }) : '–';
+  return (
+    <div className="card about" id="about">
+      <div className="card-head">
+        <div>
+          <h2>O aplikaci</h2>
+          <div className="about-title">
+            <strong>{info.name}</strong> <span className="pill">verze {info.version}</span>
+            {!info.packaged && <span className="pill">spuštěno ze zdrojového kódu</span>}
+          </div>
+        </div>
+      </div>
+      <p>{info.description}</p>
+      <dl className="about-grid">
+        <dt>Autor</dt>
+        <dd>{info.author}</dd>
+        <dt>Licence</dt>
+        <dd>{info.license} (svobodný software, bez záruky)</dd>
+        <dt>Sestaveno</dt>
+        <dd>{built}</dd>
+        <dt>Aktualizace</dt>
+        <dd>
+          {checking ? (
+            <span className="muted">Zjišťuji…</span>
+          ) : !update ? (
+            <span className="muted">–</span>
+          ) : update.error ? (
+            <span className="muted">Nepodařilo se zjistit ({update.error}).</span>
+          ) : update.newer ? (
+            <span className="warn">
+              Je dostupná verze <strong>{update.latest}</strong>
+              {update.publishedAt ? ` z ${new Date(update.publishedAt).toLocaleDateString('cs-CZ')}` : ''}.{' '}
+              <button className="link" onClick={() => open(info.latestInstaller)}>
+                Stáhnout instalátor
+              </button>{' '}
+              ·{' '}
+              <button className="link" onClick={() => open(update.url)}>
+                Co je nového
+              </button>
+            </span>
+          ) : (
+            <span className="ok">
+              Máte nejnovější verzi{update.latest && update.latest !== info.version ? ` (poslední vydaná je ${update.latest})` : ''}.
+            </span>
+          )}{' '}
+          <button className="link" disabled={checking} onClick={check}>
+            Zkontrolovat znovu
+          </button>
+        </dd>
+        <dt>Odkazy</dt>
+        <dd className="about-links">
+          <button className="link" onClick={() => open(info.repo)}>
+            GitHub
+          </button>
+          <button className="link" onClick={() => open(info.latestRelease)}>
+            Nejnovější verze
+          </button>
+          <button className="link" onClick={() => open(info.releases)}>
+            Všechna vydání
+          </button>
+          <button className="link" onClick={() => open(info.guide)}>
+            Návod
+          </button>
+          <button className="link" onClick={() => open(`${info.repo}/issues`)}>
+            Nahlásit chybu
+          </button>
+        </dd>
+        <dt>Data</dt>
+        <dd>
+          <code>{info.dataDir}</code>{' '}
+          <button className="link" onClick={() => void guard(api.openDataDir())}>
+            Otevřít složku
+          </button>
+        </dd>
+        <dt>Prostředí</dt>
+        <dd className="muted small">
+          Electron {info.runtime.electron} · Chromium {info.runtime.chromium} · Node {info.runtime.node} · {info.runtime.os}
+        </dd>
+      </dl>
+    </div>
+  );
+}
+
+function LayoutChooser() {
+  const l = useLayout();
+  return (
+    <>
+      <h3>Rozložení pošty</h3>
+      <div className="chips">
+        <button className={`chip ${l.orientation === 'columns' ? 'on' : ''}`} onClick={() => setLayout({ orientation: 'columns' })}>
+          ◫ Sloupce (zpráva vedle seznamu)
+        </button>
+        <button className={`chip ${l.orientation === 'rows' ? 'on' : ''}`} onClick={() => setLayout({ orientation: 'rows' })}>
+          ⬒ Pod sebou (zpráva pod seznamem)
+        </button>
+        <button className="chip" onClick={() => setLayout({ ...DEFAULT_LAYOUT, orientation: l.orientation })} title="Vrátit výchozí šířky a výšky panelů">
+          Výchozí velikosti
+        </button>
+      </div>
+      <p className="hint">Šířky panelů (postranní panel, seznam, chat) a výšku seznamu změníš tažením za jejich okraj; dvojklik na okraj vrátí výchozí velikost.</p>
+    </>
+  );
+}
+
 function AppearanceCard() {
   const [theme, setThemeState] = useState<ThemeMode>(getTheme());
   const choose = (t: ThemeMode) => {
@@ -443,6 +563,7 @@ function AppearanceCard() {
           </button>
         ))}
       </div>
+      <LayoutChooser />
       <p className="hint">Klávesové zkratky: j/k další/předchozí, r odpovědět, a všem, f přeposlat, e archivovat, # koš, s hvězdička, u nepřečtené, c nová zpráva, / hledat, Ctrl+Enter odeslat.</p>
     </div>
   );
@@ -482,6 +603,7 @@ export function Settings(p: { accounts: AccountView[]; onChanged: () => void; gu
       {editing && <AccountEditor key={editing === 'new' ? 'new' : editing.id} account={editing === 'new' ? null : editing} onDone={done} guard={p.guard} notifyAdded={p.notify} />}
       <McpCard guard={p.guard} />
       <AppearanceCard />
+      <AboutCard guard={p.guard} />
     </section>
   );
 }

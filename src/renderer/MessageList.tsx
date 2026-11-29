@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import { TRASH_RETENTION } from './util.js';
+import { setLayout, useLayout } from './layout.js';
 import { PaperclipIcon } from './icons.js';
 import type { AccountView, FolderView, MessageSummary } from './api.js';
 import type { Mailbox } from './Sidebar.js';
@@ -20,6 +21,22 @@ interface BulkActions {
   flag: (change: { seen?: boolean; flagged?: boolean }, label?: string) => unknown;
   deleteForever: () => Promise<void>;
   trash: () => Promise<void>;
+}
+
+/** Switch between list beside the message (columns) and list above it (rows). */
+function LayoutToggle() {
+  const l = useLayout();
+  const rows = l.orientation === 'rows';
+  return (
+    <button
+      className="chip layout-toggle"
+      onClick={() => setLayout({ orientation: rows ? 'columns' : 'rows' })}
+      title={rows ? 'Zobrazit zprávu vedle seznamu' : 'Zobrazit zprávu pod seznamem'}
+      aria-label={rows ? 'Rozložení: sloupce' : 'Rozložení: pod sebou'}
+    >
+      {rows ? '◫' : '⬒'}
+    </button>
+  );
 }
 
 /** Bar on top of the Trash: automatic emptying (per account) and "Vysypat koš". */
@@ -145,6 +162,7 @@ export function MessageList(p: {
           <input id="search" type="search" placeholder="Hledat (/)…" value={text} onChange={(e) => setText(e.target.value)} />
         </div>
         <div className="chips">
+          <LayoutToggle />
           {chip('unread', 'Nepřečtené', 'Zobrazit jen nepřečtené zprávy')}
           {chip('flagged', '★', 'Zobrazit jen zprávy s hvězdičkou')}
           {chip('attachments', <PaperclipIcon />, 'Zobrazit jen zprávy s přílohou')}

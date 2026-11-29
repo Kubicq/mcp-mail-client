@@ -8,6 +8,8 @@ import { Settings } from './Settings.js';
 import { Approvals, Activity } from './AiViews.js';
 import { Playbook } from './Playbook.js';
 import { ChatPanel } from './ChatPanel.js';
+import { Splitter } from './Splitter.js';
+import { useLayout } from './layout.js';
 import { ContextMenu, type MenuItem } from './ContextMenu.js';
 import { QuickRuleDialog, domainOf, type QuickRuleRequest } from './QuickRule.js';
 import { folderLabels } from './util.js';
@@ -37,6 +39,17 @@ export function App() {
     setEditingDraft(input ? draftId : null);
   };
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [version, setVersion] = useState<string>();
+  const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
+  useEffect(() => {
+    void api.appInfo().then((i) => setVersion(i.version));
+    // One quiet check per start; details and a manual check are in Nastavení → O aplikaci.
+    void api.checkForUpdate().then((u) => setUpdateAvailable(u.newer ? u.latest : null)).catch(() => undefined);
+  }, []);
+  const openAbout = () => {
+    setView({ kind: 'settings' });
+    setTimeout(() => document.getElementById('about')?.scrollIntoView({ behavior: 'smooth' }), 150);
+  };
   const [toast, setToast] = useState<{ text: string; undo?: number; error?: boolean } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
@@ -344,8 +357,16 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  const layout = useLayout();
+  const layoutVars = {
+    '--sidebar-w': `${layout.sidebarWidth}px`,
+    '--list-w': `${layout.listWidth}px`,
+    '--list-h': `${layout.listHeight}px`,
+    '--chat-w': `${layout.chatWidth}px`,
+  } as React.CSSProperties;
+
   return (
-    <div className={`app ${chatOpen ? 'with-chat' : ''}`}>
+    <div className={`app ${chatOpen ? 'with-chat' : ''} layout-${layout.orientation}`} style={layoutVars}>
       <Sidebar
         accounts={accounts}
         folders={folders}
@@ -360,9 +381,14 @@ export function App() {
         onSync={syncNow}
         chatOpen={chatOpen}
         onToggleChat={() => setChatOpen((o) => !o)}
+        version={version}
+        updateAvailable={updateAvailable}
+        onAbout={openAbout}
       />
+      <Splitter size="sidebarWidth" axis="x" label="Šířka postranního panelu" />
+      <main className="main">
       {view.kind === 'mail' && (
-        <>
+        <div className={`mail-area ${layout.orientation}`}>
           <MessageList
             list={list}
             accounts={accounts}
@@ -389,6 +415,11 @@ export function App() {
             guard={guard}
             onAccountsChanged={loadAccounts}
           />
+          {layout.orientation === 'columns' ? (
+            <Splitter size="listWidth" axis="x" label="Šířka seznamu zpráv" />
+          ) : (
+            <Splitter size="listHeight" axis="y" label="Výška seznamu zpráv" />
+          )}
           <Reader
             key={activeId ?? 'none'}
             messageId={activeId}
@@ -400,12 +431,14 @@ export function App() {
             onTag={openTag}
             onQuickRule={setQuickRule}
           />
-        </>
+        </div>
       )}
       {view.kind === 'settings' && <Settings accounts={accounts} onChanged={loadAccounts} guard={guard} notify={(t) => notify(t)} />}
       {view.kind === 'approvals' && <Approvals guard={guard} onChanged={loadAccounts} accounts={accounts} />}
       {view.kind === 'playbook' && <Playbook accounts={accounts} folders={folders} guard={guard} />}
       {view.kind === 'activity' && <Activity guard={guard} />}
+      </main>
+      {chatOpen && <Splitter size="chatWidth" axis="x" direction={-1} label="Šířka chatu" />}
       <ChatPanel
         open={chatOpen}
         onClose={() => setChatOpen(false)}
