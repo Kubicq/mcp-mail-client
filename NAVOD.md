@@ -249,3 +249,5 @@ koncepty, odeslání, poznámky, automatické mazání koše. U většiny akcí 
 | AI se nepřipojí | Spusť aplikaci a znovu zkopíruj příkaz z Nastavení → Připojení AI. V Claude Code ověř `claude mcp list`. |
 | AI hlásí „Not allowed“ | Účet má na danou akci nízké oprávnění AI; změň ho v Nastavení → účet → Oprávnění AI. |
 | Chci zálohu | Pokyny a pravidla: **Exportovat**. Celá data aplikace jsou v `%APPDATA%\emailApp`; pošta je vždy i na serveru. |
+
+## 13. Konec :)

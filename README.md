@@ -59,6 +59,9 @@ daná oprávnění pro každý účet, odeslání může čekat na tvé schvále
    Klikni na **Další informace → Přesto spustit**.
 3. Po spuštění přidej účet v Nastavení: stačí e-mail a heslo, servery se zjistí samy.
 
+Jak aplikaci používat (pošta, pravidla, AI, klávesové zkratky, řešení potíží) popisuje
+**[uživatelský návod](NAVOD.md)**.
+
 Node.js ani nic dalšího instalovat nemusíš. Data (účty, cache pošty, šifrovaná hesla, pokyny, pravidla) leží
 v `%APPDATA%\emailApp` (původní pracovní název aplikace), odinstalace je nesmaže.
 
