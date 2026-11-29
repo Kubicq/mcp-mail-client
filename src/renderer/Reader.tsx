@@ -10,6 +10,7 @@ interface Actions {
   move: (dest: string, label: string) => Promise<void>;
   flag: (change: { seen?: boolean; flagged?: boolean }, label?: string) => unknown;
   deleteForever: () => Promise<void>;
+  trash: () => Promise<void>;
   reply: (all: boolean) => unknown;
   forward: () => unknown;
   editDraft: () => unknown;
@@ -196,7 +197,7 @@ export function Reader(p: { messageId: number | null; selectedCount: number; acc
         <button onClick={() => p.actions.move('archive', 'Archivováno')} title="Archivovat (e)">
           🗄
         </button>
-        <button onClick={() => p.actions.move('trash', 'Přesunuto do koše')} title="Koš (#)">
+        <button onClick={() => p.actions.trash()} title={m.folderSpecialUse === 'trash' ? 'Smazat trvale (Delete)' : 'Koš (Delete)'}>
           🗑
         </button>
         <button onClick={() => p.actions.move('junk', 'Označeno jako spam')} title="Spam (!)">

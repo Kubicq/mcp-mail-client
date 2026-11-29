@@ -145,4 +145,64 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_annotations_remind ON annotations(remind_at);
   `,
+  /* v3: playbook – user's guidelines for AI, mail rules, AI proposals, version history */ `
+  CREATE TABLE guidelines (
+    id            INTEGER PRIMARY KEY,
+    title         TEXT NOT NULL,
+    body          TEXT NOT NULL DEFAULT '',
+    scope         TEXT NOT NULL DEFAULT 'global',  -- 'global' | 'account' | 'contact'
+    scope_value   TEXT,                            -- account id, or e-mail / "@domain"
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    version       INTEGER NOT NULL DEFAULT 1,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    updated_by    TEXT NOT NULL DEFAULT ''
+  );
+
+  CREATE TABLE rules (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL,
+    account_id    TEXT,                            -- null = all accounts
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    match         TEXT NOT NULL DEFAULT 'all',     -- 'all' | 'any'
+    conditions_json TEXT NOT NULL DEFAULT '[]',
+    actions_json  TEXT NOT NULL DEFAULT '[]',
+    stop          INTEGER NOT NULL DEFAULT 0,
+    hits          INTEGER NOT NULL DEFAULT 0,
+    last_hit_at   TEXT,
+    version       INTEGER NOT NULL DEFAULT 1,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    updated_by    TEXT NOT NULL DEFAULT ''
+  );
+
+  -- Changes the AI proposes to guidelines/rules; applied only when the user approves.
+  CREATE TABLE proposals (
+    id            INTEGER PRIMARY KEY,
+    created_at    TEXT NOT NULL,
+    client        TEXT NOT NULL DEFAULT '',
+    kind          TEXT NOT NULL,                   -- 'guideline' | 'rule'
+    op            TEXT NOT NULL,                   -- 'create' | 'update' | 'delete'
+    target_id     INTEGER,
+    payload_json  TEXT NOT NULL DEFAULT '{}',
+    before_json   TEXT,
+    reason        TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL,                   -- 'pending' | 'approved' | 'rejected' | 'cancelled' | 'failed'
+    decided_at    TEXT,
+    result_json   TEXT
+  );
+  CREATE INDEX idx_proposals_status ON proposals(status, created_at);
+
+  -- Every saved version of a guideline or rule (snapshot), for history and restore.
+  CREATE TABLE playbook_history (
+    id            INTEGER PRIMARY KEY,
+    kind          TEXT NOT NULL,                   -- 'guideline' | 'rule'
+    entity_id     INTEGER NOT NULL,
+    version       INTEGER NOT NULL,
+    snapshot_json TEXT,                            -- null = deleted
+    changed_at    TEXT NOT NULL,
+    changed_by    TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX idx_playbook_history ON playbook_history(kind, entity_id, version);
+  `,
 ];

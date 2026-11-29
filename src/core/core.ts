@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { Database } from './db/database.js';
 import { Store } from './store.js';
 import { AiStore } from './ai-store.js';
+import { Agent } from './agent.js';
+import { PlaybookStore, ruleMatches, type MatchableMessage, type Rule, type RuleInput } from './playbook.js';
 import { stripQuoted } from './extract.js';
 import { discoverAccount, type DiscoverDeps, type DiscoveredConfig } from './discover.js';
 import { AccountSession, imapFlagNames } from './imap/session.js';
@@ -74,6 +76,8 @@ export class EmailCore extends EventEmitter<CoreEvents> {
   readonly store: Store;
   /** Audit log, approval queue, annotations and derived views (contacts, unanswered threads). */
   readonly ai: AiStore;
+  /** Guidelines for the AI, mail rules, AI proposals and their history. */
+  readonly playbook: PlaybookStore;
   readonly dataDir: string;
   private secrets: SecretStore;
   private sessions = new Map<string, AccountSession>();
@@ -86,6 +90,7 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     const db = new Database(join(this.dataDir, 'mail.db'));
     this.store = new Store(db);
     this.ai = new AiStore(db);
+    this.playbook = new PlaybookStore(db);
     this.secrets = opts.secrets ?? new FileSecretStore(this.dataDir);
     this.log = opts.log ?? (() => undefined);
     this.discoverDeps = opts.discover ?? {};
@@ -120,6 +125,9 @@ export class EmailCore extends EventEmitter<CoreEvents> {
           return p;
         },
         onChange: (c) => this.emit('change', c),
+        onNewMessages: (folder, ids) => {
+          if (folder.specialUse === 'inbox') void this.applyRules(ids).catch((e) => this.log('rules failed', (e as Error).message));
+        },
         log: this.log,
       });
       this.sessions.set(accountId, s);
@@ -557,6 +565,95 @@ export class EmailCore extends EventEmitter<CoreEvents> {
       text: `${opts.text ?? ''}\n\n${header}\n\n${o.text}`,
       attachments,
     };
+  }
+
+  // ------------------------------------------------------------------ rules
+
+  /** Tell listeners (UI, MCP wait_for_changes) that guidelines/rules/proposals changed. */
+  playbookChanged(what: string, id?: number): void {
+    this.emit('change', this.store.recordChange('playbook.updated', null, id ?? 0, { what }));
+  }
+
+  private matchable(id: number): (MatchableMessage & { accountId: string; folderSpecialUse: string | null }) | undefined {
+    const d = this.store.getDetail(id);
+    if (!d) return undefined;
+    return { from: d.from, to: d.to, cc: d.cc, subject: d.subject, text: d.text, hasAttachments: d.hasAttachments, accountId: d.accountId, folderSpecialUse: d.folderSpecialUse };
+  }
+
+  /** Execute the actions of the rules that matched one message: flags/tags first, then at most one move. */
+  private async runActions(id: number, matched: Rule[]): Promise<void> {
+    const flags: FlagChange & { addKeywords: string[] } = { addKeywords: [] };
+    let move: { folder: string; rule: Rule } | null = null;
+    for (const r of matched) {
+      for (const a of r.actions) {
+        if (a.type === 'mark_read') flags.seen = true;
+        else if (a.type === 'flag') flags.flagged = true;
+        else if (a.type === 'tag' && !flags.addKeywords.includes(a.tag)) flags.addKeywords.push(a.tag);
+        else if (a.type === 'move' && !move) move = { folder: a.folder, rule: r };
+      }
+    }
+    const names = matched.map((r) => `„${r.name}“`).join(', ');
+    const agent = new Agent(this, 'user', `pravidlo ${names}`);
+    if (flags.seen || flags.flagged || flags.addKeywords.length) {
+      await agent.setFlags([id], { seen: flags.seen, flagged: flags.flagged, addKeywords: flags.addKeywords.length ? flags.addKeywords : undefined });
+    }
+    if (move) await new Agent(this, 'user', `pravidlo „${move.rule.name}“`).move([id], move.folder);
+  }
+
+  /**
+   * Run the enabled rules on newly arrived messages (called automatically for new INBOX mail).
+   * Rules run in order; a rule with `stop` ends the evaluation for that message.
+   */
+  async applyRules(ids: number[], opts: { onlyRuleId?: number } = {}): Promise<{ matched: number; byRule: Record<number, number> }> {
+    const byRule: Record<number, number> = {};
+    let matchedMessages = 0;
+    for (const id of ids) {
+      const m = this.matchable(id);
+      if (!m) continue;
+      const rules = this.playbook.listRules({ enabledOnly: !opts.onlyRuleId, accountId: m.accountId }).filter((r) => !opts.onlyRuleId || r.id === opts.onlyRuleId);
+      const hit: Rule[] = [];
+      for (const r of rules) {
+        if (!ruleMatches(r, m)) continue;
+        hit.push(r);
+        if (r.stop) break;
+      }
+      if (!hit.length) continue;
+      matchedMessages++;
+      for (const r of hit) byRule[r.id] = (byRule[r.id] ?? 0) + 1;
+      try {
+        await this.runActions(id, hit);
+      } catch (e) {
+        this.log(`rule action failed for message ${id}`, (e as Error).message);
+      }
+    }
+    for (const [rid, n] of Object.entries(byRule)) this.playbook.recordHit(Number(rid), n);
+    if (matchedMessages) this.playbookChanged('rule.hits');
+    return { matched: matchedMessages, byRule };
+  }
+
+  /** Dry run: which messages in a folder (default the inbox) would a rule match? Nothing is changed. */
+  testRule(rule: Pick<RuleInput, 'match' | 'conditions' | 'accountId'>, opts: { folder?: string; limit?: number } = {}) {
+    const { messages } = this.store.search({ accountId: rule.accountId ?? undefined, folder: opts.folder ?? 'inbox', limit: Math.min(opts.limit ?? 500, 500) });
+    const hits = messages.filter((s) => {
+      const m = this.matchable(s.id);
+      return !!m && ruleMatches({ match: rule.match ?? 'all', conditions: rule.conditions }, m);
+    });
+    return {
+      scanned: messages.length,
+      matched: hits.length,
+      sample: hits.slice(0, 15).map((m) => ({ id: m.id, date: m.date, from: m.from?.address ?? '', subject: m.subject, folder: m.folder })),
+    };
+  }
+
+  /** Apply one saved rule to the messages already in the inbox (user-triggered). */
+  async runRuleOnInbox(ruleId: number) {
+    const rule = this.playbook.getRule(ruleId);
+    if (!rule) throw new Error(`Rule ${ruleId} not found`);
+    const { messages } = this.store.search({ accountId: rule.accountId ?? undefined, folder: 'inbox', limit: 500 });
+    return this.applyRules(
+      messages.map((m) => m.id),
+      { onlyRuleId: ruleId },
+    );
   }
 }
 

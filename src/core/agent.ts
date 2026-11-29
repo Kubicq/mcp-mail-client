@@ -332,3 +332,26 @@ export async function decideApproval(core: EmailCore, id: number, approve: boole
   core.emit('change', core.store.recordChange('message.updated', a.accountId, `approval:${id}`, { approval: core.ai.getApproval(id)!.status }));
   return core.ai.getApproval(id)!;
 }
+
+/** Human decision on a guideline/rule change proposed by the AI (UI/CLI only, never exposed over MCP). */
+export function decideProposal(core: EmailCore, id: number, approve: boolean) {
+  const p = core.playbook.getProposal(id);
+  if (!p) throw new Error(`Proposal ${id} not found`);
+  if (p.status !== 'pending') throw new Error(`Proposal ${id} is already ${p.status}`);
+  if (!approve) {
+    core.playbook.setProposalStatus(id, 'rejected');
+  } else {
+    const out = core.playbook.applyProposal(id, `vy (návrh od ${p.client || 'AI'})`);
+    core.ai.addAudit({
+      actor: 'user',
+      client: 'approval',
+      action: `${p.kind}_${p.op}`,
+      accountId: null,
+      args: { proposalId: id },
+      result: out ? { id: out.id, version: out.version } : { deleted: p.targetId },
+      status: 'ok',
+    });
+  }
+  core.playbookChanged('proposal', id);
+  return core.playbook.getProposal(id)!;
+}

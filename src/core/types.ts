@@ -176,7 +176,8 @@ export type ChangeKind =
   | 'account.added'
   | 'account.updated'
   | 'account.removed'
-  | 'message.sent';
+  | 'message.sent'
+  | 'playbook.updated';
 
 export interface Change {
   seq: number;

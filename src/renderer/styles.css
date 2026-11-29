@@ -1098,3 +1098,76 @@ textarea.mono {
 .signature-preview .mail-frame {
   height: 200px;
 }
+
+/* ------------------------------------------------------------- playbook */
+.tabs {
+  margin: 4px 0 14px;
+}
+.pb-item.disabled {
+  opacity: 0.6;
+}
+.pb-body {
+  white-space: pre-wrap;
+  font: 13px/1.5 system-ui, sans-serif;
+  background: var(--panel-2);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 8px 0 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.mono-area {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+}
+.card.editing {
+  border-color: var(--accent);
+}
+.rule-row {
+  display: grid;
+  grid-template-columns: 160px 150px 1fr 32px;
+  gap: 6px;
+  margin: 4px 0;
+  align-items: center;
+}
+select.inline {
+  width: auto;
+  display: inline-block;
+  font-weight: 600;
+}
+.actions.wrap {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.dryrun {
+  border: 1px dashed var(--accent);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 10px 0;
+  background: var(--accent-soft);
+}
+.history {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.history-row {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+.diff-col {
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.diff-col.before {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.diff-col.after {
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}

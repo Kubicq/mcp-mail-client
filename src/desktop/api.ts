@@ -1,7 +1,8 @@
 import { BrowserWindow, dialog, nativeTheme, shell } from 'electron';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Agent, decide, decideApproval } from '../core/agent.js';
+import { Agent, decide, decideApproval, decideProposal } from '../core/agent.js';
+import type { Guideline, GuidelineInput, ProposalStatus, Rule, RuleInput } from '../core/playbook.js';
 import type { EmailCore, FlagChange } from '../core/core.js';
 import type { AnnotationPatch, ApprovalStatus } from '../core/ai-store.js';
 import type { Account, AccountSettings, AiPolicy, NewAccountInput, SearchQuery, SendInput } from '../core/types.js';
@@ -134,6 +135,78 @@ export function createApi(
     },
 
     // AI
+    // playbook: guidelines for the AI and mail rules (the user edits directly; the AI only proposes)
+    guidelines: () => core.playbook.listGuidelines(),
+    createGuideline: (input: GuidelineInput) => {
+      const g = core.playbook.createGuideline(input, 'vy');
+      core.playbookChanged('guideline', g.id);
+      return g;
+    },
+    updateGuideline: (id: number, patch: Partial<GuidelineInput>) => {
+      const g = core.playbook.updateGuideline(id, patch, 'vy');
+      core.playbookChanged('guideline', id);
+      return g;
+    },
+    deleteGuideline: (id: number) => {
+      core.playbook.deleteGuideline(id, 'vy');
+      core.playbookChanged('guideline', id);
+    },
+    rules: () => core.playbook.listRules(),
+    createRule: (input: RuleInput) => {
+      const r = core.playbook.createRule(input, 'vy');
+      core.playbookChanged('rule', r.id);
+      return r;
+    },
+    updateRule: (id: number, patch: Partial<RuleInput>) => {
+      const r = core.playbook.updateRule(id, patch, 'vy');
+      core.playbookChanged('rule', id);
+      return r;
+    },
+    deleteRule: (id: number) => {
+      core.playbook.deleteRule(id, 'vy');
+      core.playbookChanged('rule', id);
+    },
+    testRule: (input: Pick<RuleInput, 'match' | 'conditions' | 'accountId'>) => core.testRule(input),
+    runRuleOnInbox: (id: number) => core.runRuleOnInbox(id),
+    playbookHistory: (kind: 'guideline' | 'rule', id: number) => core.playbook.listHistory(kind, id),
+    /** Restore an earlier version (recreates the entity if it was deleted). */
+    restoreVersion: (kind: 'guideline' | 'rule', id: number, version: number) => {
+      const h = core.playbook.listHistory(kind, id).find((x) => x.version === version && x.snapshot);
+      if (!h?.snapshot) throw new Error('Tato verze neexistuje');
+      const by = `vy (obnovena verze ${version})`;
+      let out: Guideline | Rule;
+      if (kind === 'guideline') {
+        const { title, body, scope, scopeValue, enabled } = h.snapshot as Guideline;
+        out = core.playbook.getGuideline(id)
+          ? core.playbook.updateGuideline(id, { title, body, scope, scopeValue, enabled }, by)
+          : core.playbook.createGuideline({ title, body, scope, scopeValue, enabled }, by);
+      } else {
+        const { name, accountId, match, conditions, actions, stop, enabled } = h.snapshot as Rule;
+        out = core.playbook.getRule(id)
+          ? core.playbook.updateRule(id, { name, accountId, match, conditions, actions, stop, enabled }, by)
+          : core.playbook.createRule({ name, accountId, match, conditions, actions, stop, enabled }, by);
+      }
+      core.playbookChanged(kind, out.id);
+      return out;
+    },
+    proposals: (status?: ProposalStatus) => core.playbook.listProposals(status, 100),
+    decideProposal: (id: number, approve: boolean) => decideProposal(core, id, approve),
+    exportPlaybook: async () => {
+      const r = await dialog.showSaveDialog(BrowserWindow.getFocusedWindow()!, {
+        defaultPath: `emailapp-pokyny-a-pravidla-${new Date().toISOString().slice(0, 10)}.json`,
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (r.canceled || !r.filePath) return null;
+      writeFileSync(r.filePath, JSON.stringify(core.playbook.exportAll(), null, 2));
+      return r.filePath;
+    },
+    importPlaybook: async () => {
+      const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()!, { properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      const out = core.playbook.importAll(JSON.parse(readFileSync(r.filePaths[0], 'utf8')), 'vy (import)');
+      core.playbookChanged('import');
+      return out;
+    },
     approvals: (status?: ApprovalStatus) => core.ai.listApprovals(status, 100),
     decideApproval: (id: number, approve: boolean) => decideApproval(core, id, approve),
     audit: (opts: { limit?: number; actor?: 'ai' | 'user' } = {}) => core.ai.listAudit({ limit: opts.limit ?? 200, actor: opts.actor }),

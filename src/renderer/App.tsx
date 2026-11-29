@@ -6,9 +6,10 @@ import { Reader } from './Reader.js';
 import { Compose } from './Compose.js';
 import { Settings } from './Settings.js';
 import { Approvals, Activity } from './AiViews.js';
+import { Playbook } from './Playbook.js';
 import { ChatPanel } from './ChatPanel.js';
 
-export type View = { kind: 'mail' } | { kind: 'settings' } | { kind: 'approvals' } | { kind: 'activity' };
+export type View = { kind: 'mail' } | { kind: 'settings' } | { kind: 'approvals' } | { kind: 'activity' } | { kind: 'playbook' };
 
 const PAGE = 100;
 
@@ -65,7 +66,7 @@ export function App() {
     for (const a of accs) f[a.id] = await api.folders(a.id);
     setFolders(f);
     setTags(await api.tags());
-    setPendingApprovals((await api.approvals('pending')).length);
+    setPendingApprovals((await api.approvals('pending')).length + (await api.proposals('pending')).length);
     if (!accs.length) setView({ kind: 'settings' });
   }, []);
 
@@ -97,7 +98,7 @@ export function App() {
       window.clearTimeout(t);
       t = window.setTimeout(() => {
         void loadList();
-        if (c.kind.startsWith('account') || c.kind.startsWith('folder') || c.kind.startsWith('message')) void loadAccounts();
+        if (c.kind.startsWith('account') || c.kind.startsWith('folder') || c.kind.startsWith('message') || c.kind === 'playbook.updated') void loadAccounts();
       }, 300);
     });
   }, [loadList, loadAccounts]);
@@ -140,6 +141,19 @@ export function App() {
         const r = await guard(api.deletePermanently(ids), 'Smazáno');
         if (r) nextAfter(ids);
       },
+      /** Delete key / trash button: messages already in Trash are deleted for good, others moved to Trash. */
+      trash: async () => {
+        if (!ids.length) return;
+        const inTrash = ids.every((id) => list.messages.find((m) => m.id === id)?.folderSpecialUse === 'trash');
+        if (!inTrash) {
+          const r = await guard(api.move(ids, 'trash'), `Přesunuto do koše: ${ids.length}`);
+          if (r) nextAfter(ids);
+          return;
+        }
+        if (!confirm(`Trvale smazat ${ids.length} ${ids.length === 1 ? 'zprávu' : ids.length < 5 ? 'zprávy' : 'zpráv'}? Tuto akci nelze vrátit.`)) return;
+        const r = await guard(api.deletePermanently(ids), `Trvale smazáno: ${ids.length}`);
+        if (r) nextAfter(ids);
+      },
       reply: async (all: boolean) => activeId && setCompose((await guard(api.replyInput(activeId, all))) ?? null),
       forward: async () => activeId && setCompose((await guard(api.forwardInput(activeId))) ?? null),
       editDraft: async () => {
@@ -167,11 +181,29 @@ export function App() {
     void loadAccounts();
   };
 
+  // Where the user last clicked: Ctrl+A selects all messages unless that was inside the reader
+  // (there it keeps selecting the message text).
+  const lastClickInReader = useRef(false);
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      lastClickInReader.current = e.target instanceof Element && !!e.target.closest('.reader');
+    };
+    window.addEventListener('mousedown', onDown, true);
+    return () => window.removeEventListener('mousedown', onDown, true);
+  }, []);
+
   // Keyboard shortcuts (ignored while typing).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target instanceof Element ? e.target : null;
-      if (t?.closest('input, textarea, select, [contenteditable]') || compose || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (t?.closest('input, textarea, select, [contenteditable]') || compose) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        if (view.kind !== 'mail' || lastClickInReader.current || !list.messages.length) return;
+        e.preventDefault();
+        setSelected(list.messages.map((m) => m.id));
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const msgs = list.messages;
       const i = msgs.findIndex((m) => m.id === activeId);
       const go = (d: number) => {
@@ -187,8 +219,8 @@ export function App() {
         k: () => go(-1),
         ArrowUp: () => go(-1),
         e: () => void actions.move('archive', 'Archivováno'),
-        '#': () => void actions.move('trash', 'Přesunuto do koše'),
-        Delete: () => void actions.move('trash', 'Přesunuto do koše'),
+        '#': () => void actions.trash(),
+        Delete: () => void actions.trash(),
         '!': () => void actions.move('junk', 'Označeno jako spam'),
         r: () => void actions.reply(false),
         a: () => void actions.reply(true),
@@ -199,7 +231,7 @@ export function App() {
         '/': () => document.getElementById('search')?.focus(),
         // Enter opens a draft for editing; on anything else it keeps its normal meaning (e.g. a focused button)
         ...(msgs[i]?.folderSpecialUse === 'drafts' && !t?.closest('button') ? { Enter: () => void actions.editDraft() } : {}),
-        Escape: () => (mailbox.tag ? closeTag() : filtersOn ? clearFilters() : undefined),
+        Escape: () => (selected.length ? setSelected([]) : mailbox.tag ? closeTag() : filtersOn ? clearFilters() : undefined),
       };
       const fn = map[e.key];
       if (fn && view.kind === 'mail') {
@@ -266,7 +298,8 @@ export function App() {
         </>
       )}
       {view.kind === 'settings' && <Settings accounts={accounts} onChanged={loadAccounts} guard={guard} notify={(t) => notify(t)} />}
-      {view.kind === 'approvals' && <Approvals guard={guard} onChanged={loadAccounts} />}
+      {view.kind === 'approvals' && <Approvals guard={guard} onChanged={loadAccounts} accounts={accounts} />}
+      {view.kind === 'playbook' && <Playbook accounts={accounts} folders={folders} guard={guard} />}
       {view.kind === 'activity' && <Activity guard={guard} />}
       <ChatPanel
         open={chatOpen}

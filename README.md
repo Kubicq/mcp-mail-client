@@ -53,6 +53,7 @@ src/
     ai-store.ts         audit log, schvalování, poznámky AI, kontakty, stav vláken
     extract.ts          text z příloh (PDF, HTML, text, EML), odstranění citací
     discover.ts         automatické zjištění IMAP/SMTP serverů z e-mailové adresy
+    playbook.ts         pokyny pro AI, pravidla pošty, návrhy od AI, historie verzí
   mcp/
     server.ts           MCP nástroje a prompty (29 nástrojů, 3 prompty)
     transport.ts        HTTP endpoint s tokenem, stdio vstup (relay na běžící instanci)
@@ -162,8 +163,25 @@ Nástroje:
 | Paměť AI | `annotate`, `list_annotations` |
 | Změny | `get_changes`, `wait_for_changes` (long-poll), `sync_now` |
 | Audit | `get_audit_log`, `undo` |
+| Pokyny a pravidla | `get_guidelines`, `list_rules`, `test_rule` (nanečisto), `propose_guideline`, `propose_rule`, `list_proposals`, `cancel_proposal` |
 
 Prompty: `triage_inbox`, `summarize_unread`, `draft_reply`.
+
+### Pokyny a pravidla
+
+Aplikace je jediné místo, kde se drží, jak má AI s poštou zacházet (stránka **Pokyny a pravidla**):
+
+- **Pokyny pro AI**: text v Markdownu (tón, VIP kontakty, jak řešit poptávky…), platí všude, pro jeden účet
+  nebo pro kontakt / `@doménu`. Globální a účtové pokyny dostane každý MCP klient rovnou v instrukcích
+  při připojení, pokyny ke kontaktu jsou v `get_message` / `get_thread` u zpráv od něj a pro něj.
+- **Pravidla pošty**: podmínky (od, komu, předmět, text, příloha; bez ohledu na velikost písmen a diakritiku)
+  → akce (přesun, přečteno, hvězdička, štítek). Aplikace je spouští sama na každou novou zprávu
+  v Doručených, i bez AI; na první import účtu ne. U pravidla je počet použití, zkouška nanečisto
+  a „Použít na Doručené“.
+- **AI nic nemění přímo**: `propose_guideline` / `propose_rule` jen založí návrh, který se objeví
+  ve **Ke schválení** s porovnáním bylo / bude. Akce pravidel jsou pevný seznam, takže přeposílání
+  ani trvalé mazání pravidlem udělat nejde.
+- Každá uložená verze je v historii a jde obnovit; vše jde exportovat a importovat jako JSON.
 
 Oprávnění AI pro každý účet (výchozí `draft`):
 

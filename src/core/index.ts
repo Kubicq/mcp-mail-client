@@ -7,3 +7,5 @@ export { AiStore, type AuditEntry, type Approval, type Annotation, type Annotati
 export { Agent, PolicyError, decide, decideApproval, type Capability, type BulkAction } from './agent.js';
 export { extractText, stripQuoted, htmlToText } from './extract.js';
 export { discoverAccount, parseAutoconfig, type DiscoveredConfig, type DiscoverDeps } from './discover.js';
+export * from './playbook.js';
+export { decideProposal } from './agent.js';

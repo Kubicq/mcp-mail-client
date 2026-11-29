@@ -145,7 +145,8 @@ export function Sidebar(p: {
 
       <div className="sidebar-bottom">
         {item('Chat s AI', '✦', p.chatOpen, p.onToggleChat, undefined, p.chatOpen ? 'Zavřít chat s AI' : 'Otevřít chat s AI o vaší poště')}
-        {item('Ke schválení', '✋', p.view.kind === 'approvals', () => p.onView({ kind: 'approvals' }), p.pendingApprovals, 'E-maily, které chce AI odeslat')}
+        {item('Ke schválení', '✋', p.view.kind === 'approvals', () => p.onView({ kind: 'approvals' }), p.pendingApprovals, 'E-maily a změny pravidel, které chce AI provést')}
+        {item('Pokyny a pravidla', '📋', p.view.kind === 'playbook', () => p.onView({ kind: 'playbook' }), undefined, 'Pokyny pro AI a automatická pravidla pošty')}
         {item('Aktivita AI', '◎', p.view.kind === 'activity', () => p.onView({ kind: 'activity' }))}
         {item('Nastavení', '⚙', p.view.kind === 'settings', () => p.onView({ kind: 'settings' }))}
       </div>

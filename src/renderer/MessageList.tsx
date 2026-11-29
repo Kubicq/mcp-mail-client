@@ -17,6 +17,7 @@ interface BulkActions {
   move: (dest: string, label: string) => Promise<void>;
   flag: (change: { seen?: boolean; flagged?: boolean }, label?: string) => unknown;
   deleteForever: () => Promise<void>;
+  trash: () => Promise<void>;
 }
 
 export function MessageList(p: {
@@ -130,10 +131,21 @@ export function MessageList(p: {
 
       {p.selected.length > 1 && (
         <div className="bulkbar">
-          <span>Vybráno {p.selected.length}</span>
+          <span>
+            Vybráno {p.selected.length}
+            {p.selected.length === p.list.messages.length && p.list.total > p.list.messages.length && (
+              <span className="muted"> (načtené; celkem {p.list.total})</span>
+            )}
+          </span>
           <button onClick={() => p.onBulk.flag({ seen: true }, 'Označeno jako přečtené')}>Přečteno</button>
           <button onClick={() => p.onBulk.move('archive', 'Archivováno')}>Archivovat</button>
-          <button onClick={() => p.onBulk.move('trash', 'Přesunuto do koše')}>Koš</button>
+          {p.selected.every((id) => p.list.messages.find((m) => m.id === id)?.folderSpecialUse === 'trash') ? (
+            <button className="danger" onClick={() => p.onBulk.trash()}>
+              Smazat trvale
+            </button>
+          ) : (
+            <button onClick={() => p.onBulk.trash()}>Koš</button>
+          )}
           <button className="link" onClick={() => p.onSelect([])}>
             Zrušit
           </button>

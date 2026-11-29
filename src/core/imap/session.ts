@@ -22,6 +22,8 @@ export interface SessionDeps {
   store: Store;
   getPassword: () => Promise<string>;
   onChange: (c: Change) => void;
+  /** New messages that arrived in a folder after its first sync (rules engine hook). */
+  onNewMessages?: (folder: Folder, ids: number[]) => void;
   log?: (msg: string, extra?: unknown) => void;
 }
 
@@ -212,6 +214,7 @@ export class AccountSession {
         report.added += r.added;
         report.updated += r.updated;
         report.removed += r.removed;
+        if (r.addedIds.length && !r.initial) this.deps.onNewMessages?.(f, r.addedIds);
       } catch (e) {
         report.errors.push(`${f.path}: ${(e as Error).message}`);
       }
@@ -233,8 +236,11 @@ export class AccountSession {
     this.deps.onChange(this.store.recordChange(kind, this.account.id, entityId, data));
   }
 
-  private async syncFolder(c: ImapFlow, folder: Folder): Promise<{ added: number; updated: number; removed: number }> {
-    const res = { added: 0, updated: 0, removed: 0 };
+  private async syncFolder(
+    c: ImapFlow,
+    folder: Folder,
+  ): Promise<{ added: number; updated: number; removed: number; addedIds: number[]; initial: boolean }> {
+    const res = { added: 0, updated: 0, removed: 0, addedIds: [] as number[], initial: false };
     this.inSync.add(folder.path);
     const lock = await c.getMailboxLock(folder.path, { readOnly: true });
     try {
@@ -253,6 +259,7 @@ export class AccountSession {
       let newUids: number[] = [];
       if (mb.exists > 0) {
         if (!state.uidvalidity && maxUid === 0) {
+          res.initial = true;
           const days = this.account.settings.initialSyncDays;
           const q = days > 0 ? { since: new Date(Date.now() - days * 86400_000) } : { all: true };
           newUids = (await c.search(q, { uid: true })) || [];
@@ -281,6 +288,7 @@ export class AccountSession {
           if (local.has(m.uid)) continue;
           const id = this.store.insertMessage(this.toInsert(folder, m));
           res.added++;
+          res.addedIds.push(id);
           this.emit('message.added', id, { folder: folder.path, subject: m.envelope?.subject ?? '' });
         }
       }
