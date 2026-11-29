@@ -9,6 +9,7 @@ import { Approvals, Activity } from './AiViews.js';
 import { Playbook } from './Playbook.js';
 import { ChatPanel } from './ChatPanel.js';
 import { Splitter } from './Splitter.js';
+import { NewFolderDialog } from './FolderSelect.js';
 import { useLayout } from './layout.js';
 import { ContextMenu, type MenuItem } from './ContextMenu.js';
 import { QuickRuleDialog, domainOf, type QuickRuleRequest } from './QuickRule.js';
@@ -185,6 +186,7 @@ export function App() {
   // ---------------------------------------------------- right-click menu
   const [ctx, setCtx] = useState<{ x: number; y: number; id: number } | null>(null);
   const [quickRule, setQuickRule] = useState<QuickRuleRequest | null>(null);
+  const [newFolderFor, setNewFolderFor] = useState<string | null>(null);
   const closeCtx = useCallback(() => setCtx(null), []);
 
   const openContextMenu = (e: React.MouseEvent, m: MessageSummary) => {
@@ -236,6 +238,8 @@ export function App() {
           })
         : [{ kind: 'header', label: 'Žádná jiná složka' }],
     });
+    const moveMenu = items[items.length - 1];
+    if (moveMenu && moveMenu.kind === 'submenu') moveMenu.items.push({ kind: 'separator' }, { label: '+ Nová složka…', onSelect: () => setNewFolderFor(m.accountId) });
     if (use === 'junk' || use === 'trash' || use === 'archive') items.push({ label: 'Vrátit do Doručených', onSelect: () => void actions.move('inbox', 'Vráceno do Doručených') });
     if (use !== 'archive') items.push({ label: 'Archivovat', hint: 'E', onSelect: () => void actions.move('archive', 'Archivováno') });
     if (use !== 'junk') items.push({ label: 'Označit jako spam', hint: '!', onSelect: () => void actions.move('junk', 'Označeno jako spam') });
@@ -445,6 +449,16 @@ export function App() {
         context={activeId ? { messageId: activeId, subject: list.messages.find((m) => m.id === activeId)?.subject } : {}}
       />
       {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={menuItems(ctx.id)} onClose={closeCtx} />}
+      {newFolderFor && (
+        <NewFolderDialog
+          accountId={newFolderFor}
+          folders={folders[newFolderFor] ?? []}
+          guard={guard}
+          title={`Nová složka – přesunout ${selected.length > 1 ? `${selected.length} zpráv` : 'zprávu'}`}
+          onCreated={(path) => void actions.move(path, `Přesunuto do ${path}`)}
+          onClose={() => setNewFolderFor(null)}
+        />
+      )}
       {quickRule && <QuickRuleDialog request={quickRule} accounts={accounts} folders={folders} guard={guard} onClose={() => setQuickRule(null)} />}
       {compose && (
         <Compose

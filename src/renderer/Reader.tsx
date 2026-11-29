@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { PaperclipIcon } from './icons.js';
 import { domainOf, type QuickRuleRequest } from './QuickRule.js';
 import { folderLabels } from './util.js';
+import { FolderSelect } from './FolderSelect.js';
 import { api, type AccountView, type FolderView, type MessageSummary, type MessageView } from './api.js';
 import { FOLDER_LABEL, PRIORITY_LABEL, fmtDate, fmtSize, full, hue, initials, who } from './util.js';
 import { Tag, visibleTags } from './Tag.js';
@@ -220,21 +221,19 @@ export function Reader(p: {
         <button onClick={() => p.actions.flag({ seen: false }, 'Označeno jako nepřečtené')} title="Nepřečtené (u)">
           ●
         </button>
-        <select
-          className="move-select"
-          value=""
-          onChange={(e) => e.target.value && p.actions.move(e.target.value, `Přesunuto do ${e.target.selectedOptions[0]?.text}`)}
-          title="Přesunout do složky"
-        >
-          <option value="">Přesunout…</option>
-          {folders
-            .filter((f) => f.path !== m.folder)
-            .map((f) => (
-              <option key={f.path} value={f.path}>
-                {folderLabels(folders).get(f.path)}
-              </option>
-            ))}
-        </select>
+        <span className="move-select" title="Přesunout do složky">
+          <FolderSelect
+            accountId={m.accountId}
+            folders={folders}
+            options={[
+              { value: '', label: 'Přesunout…' },
+              ...folders.filter((f) => f.path !== m.folder).map((f) => ({ value: f.path, label: folderLabels(folders).get(f.path) ?? f.path })),
+            ]}
+            value=""
+            onChange={(v) => v && p.actions.move(v, `Přesunuto do ${folderLabels(folders).get(v) ?? v}`)}
+            guard={p.guard}
+          />
+        </span>
         {m.folderSpecialUse === 'trash' && (
           <button className="danger" onClick={() => p.actions.deleteForever()}>
             Smazat trvale

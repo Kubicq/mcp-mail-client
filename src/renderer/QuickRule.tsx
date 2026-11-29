@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, type AccountView, type Address, type FolderView } from './api.js';
 import type { RuleAction, RuleInput } from '../core/playbook.js';
 import { fmtDate, folderLabels } from './util.js';
+import { FolderSelect } from './FolderSelect.js';
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
 
@@ -190,13 +191,14 @@ export function QuickRuleDialog(p: { request: QuickRuleRequest; accounts: Accoun
             ))}
           </select>
           {action === 'move' && (
-            <select value={folder} onChange={(e) => setFolder(e.target.value)}>
-              {accFolders.map((f) => (
-                <option key={f.path} value={f.path}>
-                  {labels.get(f.path)}
-                </option>
-              ))}
-            </select>
+            <FolderSelect
+              accountId={p.request.accountId}
+              folders={allFolders ?? []}
+              options={accFolders.map((f) => ({ value: f.path, label: labels.get(f.path) ?? f.path }))}
+              value={folder}
+              onChange={setFolder}
+              guard={p.guard}
+            />
           )}
         </div>
 

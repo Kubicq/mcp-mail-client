@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, onChange, type AccountView, type FolderView } from './api.js';
 import type { Guideline, GuidelineInput, GuidelineScope, HistoryEntry, Rule, RuleAction, RuleCondition, RuleInput } from '../core/playbook.js';
 import { FOLDER_LABEL, fmtDate } from './util.js';
+import { FolderSelect } from './FolderSelect.js';
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
 
@@ -333,13 +334,14 @@ function RuleEditor({ initial, accounts, folders, guard, onDone }: { initial: Ru
             ))}
           </select>
           {a.type === 'move' && (
-            <select value={a.folder} onChange={(e) => setAct(i, { type: 'move', folder: e.target.value })}>
-              {targets.map((t) => (
-                <option key={t} value={t}>
-                  {folderLabel(t)}
-                </option>
-              ))}
-            </select>
+            <FolderSelect
+              accountId={f.accountId}
+              folders={f.accountId ? (folders[f.accountId] ?? []) : []}
+              options={targets.map((t) => ({ value: t, label: folderLabel(t) }))}
+              value={a.folder}
+              onChange={(v) => setAct(i, { type: 'move', folder: v })}
+              guard={guard}
+            />
           )}
           {a.type === 'tag' && <input value={a.tag} onChange={(e) => setAct(i, { type: 'tag', tag: e.target.value })} placeholder="štítek" />}
           {a.type !== 'move' && a.type !== 'tag' && <span />}

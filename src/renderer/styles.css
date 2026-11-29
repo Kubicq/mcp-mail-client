@@ -1460,3 +1460,20 @@ select.inline {
   color: var(--accent-text);
   border-color: var(--accent);
 }
+
+.new-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.new-folder input {
+  width: 200px;
+}
+.new-folder button {
+  padding: 4px 10px;
+}
+
+.move-select select {
+  width: auto;
+  padding: 4px 6px;
+}
