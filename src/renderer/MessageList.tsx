@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { PaperclipIcon } from './icons.js';
 import type { AccountView, FolderView, MessageSummary } from './api.js';
 import type { Mailbox } from './Sidebar.js';
 import { FOLDER_LABEL, fmtDate, hue, initials, who } from './util.js';
@@ -32,6 +33,8 @@ export function MessageList(p: {
   onMore: () => void;
   onBulk: BulkActions;
   onTag: (tag: string) => void;
+  onCloseTag: () => void;
+  onClearFilters: () => void;
 }) {
   const [text, setText] = useState(p.filters.text);
   const lastClicked = useRef<number | null>(null);
@@ -41,6 +44,13 @@ export function MessageList(p: {
     const t = setTimeout(() => text !== p.filters.text && p.onFilters({ ...p.filters, text }), 250);
     return () => clearTimeout(t);
   }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Filters cleared from outside (button, Esc): empty the search box too.
+  useEffect(() => {
+    if (p.filters.text !== text) setText(p.filters.text);
+  }, [p.filters.text]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const filtersOn = !!(p.filters.text || p.filters.unread || p.filters.flagged || p.filters.attachments);
 
   useEffect(() => {
     listRef.current?.querySelector('.row.active')?.scrollIntoView({ block: 'nearest' });
@@ -69,8 +79,14 @@ export function MessageList(p: {
     lastClicked.current = id;
   };
 
-  const chip = (key: 'unread' | 'flagged' | 'attachments', label: string) => (
-    <button className={`chip ${p.filters[key] ? 'on' : ''}`} onClick={() => p.onFilters({ ...p.filters, [key]: !p.filters[key] })}>
+  const chip = (key: 'unread' | 'flagged' | 'attachments', label: React.ReactNode, hint: string) => (
+    <button
+      className={`chip ${p.filters[key] ? 'on' : ''}`}
+      onClick={() => p.onFilters({ ...p.filters, [key]: !p.filters[key] })}
+      title={`${hint}${p.filters[key] ? ' (zapnuto, kliknutím vypnete)' : ''}`}
+      aria-label={hint}
+      aria-pressed={!!p.filters[key]}
+    >
       {label}
     </button>
   );
@@ -82,12 +98,17 @@ export function MessageList(p: {
           <input id="search" type="search" placeholder="Hledat (/)…" value={text} onChange={(e) => setText(e.target.value)} />
         </div>
         <div className="chips">
-          {chip('unread', 'Nepřečtené')}
-          {chip('flagged', '★')}
-          {chip('attachments', '📎')}
+          {chip('unread', 'Nepřečtené', 'Zobrazit jen nepřečtené zprávy')}
+          {chip('flagged', '★', 'Zobrazit jen zprávy s hvězdičkou')}
+          {chip('attachments', <PaperclipIcon />, 'Zobrazit jen zprávy s přílohou')}
           {p.filters.text && (
-            <button className={`chip ${p.filters.everywhere ? 'on' : ''}`} onClick={() => p.onFilters({ ...p.filters, everywhere: !p.filters.everywhere })} title="Hledat ve všech složkách">
+            <button className={`chip ${p.filters.everywhere ? 'on' : ''}`} onClick={() => p.onFilters({ ...p.filters, everywhere: !p.filters.everywhere })} title="Hledat ve všech složkách, ne jen v této">
               Všude
+            </button>
+          )}
+          {filtersOn && (
+            <button className="chip clear" onClick={p.onClearFilters} title="Zrušit všechny filtry a hledání (Esc)">
+              × Zrušit filtry
             </button>
           )}
         </div>
@@ -96,6 +117,9 @@ export function MessageList(p: {
             <strong className="list-tag-title">
               <span className="tag-dot" style={tagStyle(p.mailbox.tag)} aria-hidden />
               {p.mailbox.tag}
+              <button className="icon close-tag" onClick={p.onCloseTag} title="Zrušit filtr štítku a vrátit se do složky (Esc)" aria-label="Zrušit filtr štítku">
+                ×
+              </button>
             </strong>
           ) : (
             <strong>{p.filters.text && p.filters.everywhere ? 'Výsledky hledání' : title}</strong>
@@ -142,7 +166,12 @@ export function MessageList(p: {
                   {m.flags.flagged && <span className="star">★</span>}
                   {m.flags.answered && <span className="muted" title="Odpovězeno">↩ </span>}
                   {m.subject || '(bez předmětu)'}
-                  {m.hasAttachments && <span className="muted"> 📎</span>}
+                  {m.hasAttachments && (
+                    <span className="muted" title="Zpráva má přílohu">
+                      {' '}
+                      <PaperclipIcon />
+                    </span>
+                  )}
                 </div>
                 <div className="row-snippet">{m.snippet}</div>
                 {(multi || p.mailbox.tag || tags.length > 0) && (

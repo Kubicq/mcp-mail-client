@@ -1,5 +1,6 @@
 import type { DesktopApi } from '../desktop/api.js';
 import type { Change } from '../core/types.js';
+import type { ChatEvent } from '../desktop/chat.js';
 
 type Async<T> = T extends (...a: infer A) => infer R ? (...a: A) => Promise<Awaited<R>> : never;
 export type Api = { [K in keyof DesktopApi]: Async<DesktopApi[K]> };
@@ -9,6 +10,7 @@ declare global {
     emailApp: {
       invoke(method: string, ...args: unknown[]): Promise<{ ok: boolean; value?: unknown; error?: string }>;
       onChange(cb: (c: Change) => void): () => void;
+      onChat(cb: (e: ChatEvent) => void): () => void;
     };
   }
 }
@@ -25,8 +27,10 @@ export const api = new Proxy({} as Api, {
 });
 
 export const onChange = (cb: (c: Change) => void) => window.emailApp.onChange(cb);
+export const onChat = (cb: (e: ChatEvent) => void) => window.emailApp.onChat(cb);
 
 export type AccountView = Awaited<ReturnType<Api['listAccounts']>>[number];
 export type MessageView = Awaited<ReturnType<Api['message']>>;
 export type FolderView = Awaited<ReturnType<Api['folders']>>[number];
+export type { ChatEvent, ProviderInfo } from '../desktop/chat.js';
 export type { MessageSummary, Address, SendInput, SpecialUse, Change } from '../core/types.js';

@@ -44,6 +44,8 @@ export function Sidebar(p: {
   onView: (v: View) => void;
   onCompose: () => void;
   onSync: () => void;
+  chatOpen: boolean;
+  onToggleChat: () => void;
 }) {
   const isMail = p.view.kind === 'mail' && !p.mailbox.tag;
   const unifiedUnread = (use: string) =>
@@ -142,6 +144,7 @@ export function Sidebar(p: {
       </div>
 
       <div className="sidebar-bottom">
+        {item('Chat s AI', '✦', p.chatOpen, p.onToggleChat, undefined, p.chatOpen ? 'Zavřít chat s AI' : 'Otevřít chat s AI o vaší poště')}
         {item('Ke schválení', '✋', p.view.kind === 'approvals', () => p.onView({ kind: 'approvals' }), p.pendingApprovals, 'E-maily, které chce AI odeslat')}
         {item('Aktivita AI', '◎', p.view.kind === 'activity', () => p.onView({ kind: 'activity' }))}
         {item('Nastavení', '⚙', p.view.kind === 'settings', () => p.onView({ kind: 'settings' }))}

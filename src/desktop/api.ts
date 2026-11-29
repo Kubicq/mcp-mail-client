@@ -6,6 +6,7 @@ import type { EmailCore, FlagChange } from '../core/core.js';
 import type { AnnotationPatch, ApprovalStatus } from '../core/ai-store.js';
 import type { Account, AccountSettings, AiPolicy, NewAccountInput, SearchQuery, SendInput } from '../core/types.js';
 import { mcpToken } from '../mcp/transport.js';
+import type { ChatContext, ChatService } from './chat.js';
 
 export interface McpInfo {
   url: string | null;
@@ -28,7 +29,7 @@ export interface NodeCommand {
 
 export function createApi(
   core: EmailCore,
-  ctx: { mcp: () => { url: string | null; error: string | null }; cliPath: string; node: NodeCommand },
+  ctx: { mcp: () => { url: string | null; error: string | null }; cliPath: string; node: NodeCommand; chat: ChatService },
 ) {
   const user = new Agent(core, 'user', 'desktop');
   const withCaps = (a: Account) => ({
@@ -123,6 +124,11 @@ export function createApi(
     audit: (opts: { limit?: number; actor?: 'ai' | 'user' } = {}) => core.ai.listAudit({ limit: opts.limit ?? 200, actor: opts.actor }),
     undo: (auditId: number) => user.undo(auditId),
     annotations: () => core.ai.listAnnotations({ limit: 200 }),
+    // in-app chat (answers stream back as 'chat:event')
+    chatProviders: () => ctx.chat.providers(),
+    chatSend: (chatId: string, providerId: string, text: string, context?: ChatContext) => ctx.chat.send(chatId, providerId, text, context),
+    chatStop: (chatId: string) => ctx.chat.stop(chatId),
+    chatReset: (chatId: string) => ctx.chat.reset(chatId),
     mcpInfo: (): McpInfo => {
       const m = ctx.mcp();
       const token = mcpToken(core.dataDir);

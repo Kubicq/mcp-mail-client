@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { PaperclipIcon } from './icons.js';
 import { api, type AccountView, type SendInput } from './api.js';
 import { joinAddresses, parseAddresses } from './util.js';
 
@@ -141,7 +142,7 @@ export function Compose(p: { initial: SendInput; accounts: AccountView[]; onClos
           <div className="attachments">
             {files.map((f, i) => (
               <span key={i} className="att">
-                📎 {f.filename}
+                <PaperclipIcon /> {f.filename}
                 <button className="icon" onClick={() => setFiles(files.filter((_, j) => j !== i))} aria-label="Odebrat">
                   ×
                 </button>
@@ -156,7 +157,7 @@ export function Compose(p: { initial: SendInput; accounts: AccountView[]; onClos
           <button disabled={busy} onClick={draft}>
             Uložit koncept
           </button>
-          <button onClick={async () => setFiles([...files, ...(await api.pickFiles())])}>📎 Příloha</button>
+          <button onClick={async () => setFiles([...files, ...(await api.pickFiles())])}><PaperclipIcon /> Příloha</button>
           <span className="grow" />
           <button className="link" onClick={close}>
             Zahodit

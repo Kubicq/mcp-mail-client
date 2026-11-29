@@ -8,4 +8,9 @@ contextBridge.exposeInMainWorld('emailApp', {
     ipcRenderer.on('core:change', h);
     return () => ipcRenderer.removeListener('core:change', h);
   },
+  onChat: (cb: (event: unknown) => void) => {
+    const h = (_e: unknown, c: unknown) => cb(c);
+    ipcRenderer.on('chat:event', h);
+    return () => ipcRenderer.removeListener('chat:event', h);
+  },
 });

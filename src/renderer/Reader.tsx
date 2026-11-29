@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { PaperclipIcon } from './icons.js';
 import { api, type AccountView, type FolderView, type MessageSummary, type MessageView } from './api.js';
 import { FOLDER_LABEL, PRIORITY_LABEL, fmtDate, fmtSize, full, hue, initials, who } from './util.js';
 import { Tag, visibleTags } from './Tag.js';
@@ -269,7 +270,7 @@ export function Reader(p: { messageId: number | null; selectedCount: number; acc
               .map((a) => (
                 <div key={a.id} className="att">
                   <button className="att-open" onClick={() => p.guard(api.openAttachment(a.id))} title="Otevřít">
-                    📎 {a.filename} <span className="muted">{fmtSize(a.size)}</span>
+                    <PaperclipIcon /> {a.filename} <span className="muted">{fmtSize(a.size)}</span>
                   </button>
                   <button className="icon" onClick={() => p.guard(api.saveAttachment(a.id), 'Uloženo')} title="Uložit jako…">
                     ⤓

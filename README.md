@@ -113,12 +113,18 @@ npm test
 - HTML e-maily běží v sandboxovaném iframe bez skriptů, vzdálené obrázky jsou blokované, dokud je nepovolíš;
   odkazy se otevírají v prohlížeči.
 - Aplikace je zároveň MCP server: `emailapp mcp` (stdio) se k ní připojí, takže AI i ty pracujete nad stejnými daty.
+- **Chat s AI** (✦ vlevo dole) otevře panel vpravo, kde se na poštu ptáte přímo v aplikaci. Chat spouští
+  nainstalovaný a přihlášený **Claude Code** (`claude -p`), takže běží na vašem předplatném Claude, ne na API klíči.
+  Claude Code dostane jen nástroje MCP serveru této aplikace (žádný shell, soubory ani web), takže platí stejná
+  oprávnění AI, schvalování odesílání a audit jako u jiných MCP klientů. Zaškrtnutím „Otevřená zpráva“ AI ví, o které
+  zprávě mluvíte. Další nástroje (Codex CLI, Gemini CLI) se dají doplnit jako další poskytovatel v
+  `src/desktop/chat.ts`, až se ověří jejich neinteraktivní výstup a schvalování MCP nástrojů.
 - Štítky (IMAP klíčová slova) mají barvu podle názvu, takže stejný štítek je všude stejně barevný. V postranním
   panelu je sekce *Štítky*: kliknutím zobrazíš poštu s daným štítkem ze všech složek, totéž kliknutím na štítek
   u zprávy. Štítky s mezerami a diakritikou se na server ukládají kódované (`=xx`), systémové štítky jako
   `NonJunk` se nezobrazují.
 - Klávesy: j/k pohyb, r odpovědět, a všem, f přeposlat, e archiv, # koš, ! spam, s hvězdička, u nepřečtené,
-  c nová zpráva, / hledat, Ctrl+Enter odeslat. Ctrl/Shift+klik vybere více zpráv.
+  c nová zpráva, / hledat, Esc zrušit filtr (štítek, hledání, přepínače), Ctrl+Enter odeslat. Ctrl/Shift+klik vybere více zpráv.
 
 ### CLI
 

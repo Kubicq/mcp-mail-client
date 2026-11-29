@@ -6,15 +6,22 @@ import { defaultDataDir } from '../core/core.js';
 import { startHttpServer, findRunningDaemon, DEFAULT_PORT } from '../mcp/transport.js';
 import { SafeStorageSecretStore } from './secrets.js';
 import { createApi } from './api.js';
+import { ChatService } from './chat.js';
 import type { Change } from '../core/types.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEV_URL = process.env['EMAILAPP_DEV_URL'];
 
+// Electron's own profile (the safeStorage encryption key in "Local State", localStorage, caches) lives in
+// the data dir, not in a folder derived from the package/product name: renaming the app must never
+// change the key that decrypts the saved passwords. Must run before anything touches userData.
+app.setPath('userData', defaultDataDir());
+
 if (!app.requestSingleInstanceLock()) app.quit();
 
 let win: BrowserWindow | null = null;
 let core: EmailCore;
+let chat: ChatService | undefined;
 let mcp: { url: string | null; error: string | null; close?: () => Promise<void> } = { url: null, error: null };
 
 function createWindow() {
@@ -89,7 +96,9 @@ async function start() {
 
   // Installed copies have no `node` on PATH: the app's exe runs the CLI itself in Node mode.
   const node = app.isPackaged ? { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } } : { command: 'node' };
-  const api = createApi(core, { mcp: () => mcp, cliPath: join(here, '..', 'cli', 'index.js'), node });
+  const cliPath = join(here, '..', 'cli', 'index.js');
+  chat = new ChatService({ dataDir, cliPath, node, emit: (e) => win?.webContents.send('chat:event', e) });
+  const api = createApi(core, { mcp: () => mcp, cliPath, node, chat });
   for (const [name, fn] of Object.entries(api)) {
     ipcMain.handle(`api:${name}`, async (_e, ...args: unknown[]) => {
       try {
@@ -123,6 +132,7 @@ app.on('before-quit', async (e) => {
   e.preventDefault();
   const c = core;
   core = undefined as unknown as EmailCore;
+  chat?.stopAll();
   await mcp.close?.().catch(() => undefined);
   await c.close().catch(() => undefined);
   app.exit(0);

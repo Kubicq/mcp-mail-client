@@ -6,6 +6,7 @@ import { Reader } from './Reader.js';
 import { Compose } from './Compose.js';
 import { Settings } from './Settings.js';
 import { Approvals, Activity } from './AiViews.js';
+import { ChatPanel } from './ChatPanel.js';
 
 export type View = { kind: 'mail' } | { kind: 'settings' } | { kind: 'approvals' } | { kind: 'activity' };
 
@@ -17,6 +18,8 @@ export function App() {
   const [tags, setTags] = useState<TagInfo[]>([]);
   const [view, setView] = useState<View>({ kind: 'mail' });
   const [mailbox, setMailbox] = useState<Mailbox>({ folder: 'inbox' });
+  /** Folder to return to when a tag view is closed. */
+  const lastFolder = useRef<Mailbox>({ folder: 'inbox' });
   const [filters, setFilters] = useState<Filters>({ text: '' });
   const [list, setList] = useState<{ total: number; messages: MessageSummary[] }>({ total: 0, messages: [] });
   const [limit, setLimit] = useState(PAGE);
@@ -26,6 +29,7 @@ export function App() {
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [toast, setToast] = useState<{ text: string; undo?: number; error?: boolean } | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const toastTimer = useRef<number>(0);
 
   const notify = useCallback((text: string, opts: { undo?: number; error?: boolean } = {}) => {
@@ -93,6 +97,7 @@ export function App() {
   }, [loadList, loadAccounts]);
 
   const openMailbox = (m: Mailbox) => {
+    if (!m.tag) lastFolder.current = m;
     setMailbox(m);
     setView({ kind: 'mail' });
     setSelected([]);
@@ -100,6 +105,12 @@ export function App() {
     setLimit(PAGE);
   };
   const openTag = (tag: string) => openMailbox({ folder: '', tag });
+  const closeTag = () => openMailbox(lastFolder.current);
+  const filtersOn = !!(filters.text || filters.unread || filters.flagged || filters.attachments);
+  const clearFilters = () => {
+    setFilters({ text: '' });
+    setLimit(PAGE);
+  };
 
   const ids = selected.length ? selected : activeId ? [activeId] : [];
   const nextAfter = (gone: number[]) => {
@@ -175,6 +186,7 @@ export function App() {
         u: () => void actions.flag({ seen: false }),
         c: newMessage,
         '/': () => document.getElementById('search')?.focus(),
+        Escape: () => (mailbox.tag ? closeTag() : filtersOn ? clearFilters() : undefined),
       };
       const fn = map[e.key];
       if (fn && view.kind === 'mail') {
@@ -187,7 +199,7 @@ export function App() {
   });
 
   return (
-    <div className="app">
+    <div className={`app ${chatOpen ? 'with-chat' : ''}`}>
       <Sidebar
         accounts={accounts}
         folders={folders}
@@ -200,6 +212,8 @@ export function App() {
         onView={setView}
         onCompose={newMessage}
         onSync={syncNow}
+        chatOpen={chatOpen}
+        onToggleChat={() => setChatOpen((o) => !o)}
       />
       {view.kind === 'mail' && (
         <>
@@ -223,6 +237,8 @@ export function App() {
             onMore={() => setLimit((l) => l + PAGE)}
             onBulk={actions}
             onTag={openTag}
+            onCloseTag={closeTag}
+            onClearFilters={clearFilters}
           />
           <Reader
             key={activeId ?? 'none'}
@@ -239,6 +255,11 @@ export function App() {
       {view.kind === 'settings' && <Settings accounts={accounts} onChanged={loadAccounts} guard={guard} notify={(t) => notify(t)} />}
       {view.kind === 'approvals' && <Approvals guard={guard} onChanged={loadAccounts} />}
       {view.kind === 'activity' && <Activity guard={guard} />}
+      <ChatPanel
+        open={chatOpen}
+        onClose={() => setChatOpen(false)}
+        context={activeId ? { messageId: activeId, subject: list.messages.find((m) => m.id === activeId)?.subject } : {}}
+      />
       {compose && (
         <Compose
           initial={compose}
