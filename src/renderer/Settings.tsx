@@ -1,0 +1,422 @@
+import { useEffect, useState } from 'react';
+import { api, type AccountView } from './api.js';
+import type { AiPermissionLevel } from '../core/types.js';
+import { getTheme, setTheme, type ThemeMode } from './theme.js';
+
+type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
+
+interface Preset {
+  imap: [string, number, boolean];
+  smtp: [string, number, boolean];
+  note?: string;
+}
+
+/** Common providers: host, port, implicit TLS. */
+const PRESETS: Record<string, Preset> = {
+  'seznam.cz': { imap: ['imap.seznam.cz', 993, true], smtp: ['smtp.seznam.cz', 465, true], note: 'Na Seznamu může být potřeba povolit přístup pro jiné aplikace (Nastavení → Bezpečnost).' },
+  'email.cz': { imap: ['imap.seznam.cz', 993, true], smtp: ['smtp.seznam.cz', 465, true] },
+  'post.cz': { imap: ['imap.seznam.cz', 993, true], smtp: ['smtp.seznam.cz', 465, true] },
+  'centrum.cz': { imap: ['imap.centrum.cz', 993, true], smtp: ['smtp.centrum.cz', 465, true] },
+  'atlas.cz': { imap: ['imap.atlas.cz', 993, true], smtp: ['smtp.atlas.cz', 465, true] },
+  'volny.cz': { imap: ['imap.volny.cz', 993, true], smtp: ['smtp.volny.cz', 465, true] },
+  'gmail.com': { imap: ['imap.gmail.com', 993, true], smtp: ['smtp.gmail.com', 465, true], note: 'Gmail vyžaduje heslo aplikace (Google účet → Zabezpečení → Hesla aplikací).' },
+  'outlook.com': { imap: ['outlook.office365.com', 993, true], smtp: ['smtp-mail.outlook.com', 587, false] },
+  'hotmail.com': { imap: ['outlook.office365.com', 993, true], smtp: ['smtp-mail.outlook.com', 587, false] },
+  'icloud.com': { imap: ['imap.mail.me.com', 993, true], smtp: ['smtp.mail.me.com', 587, false], note: 'iCloud vyžaduje heslo pro aplikace.' },
+};
+
+const LEVELS: { id: AiPermissionLevel; title: string; desc: string }[] = [
+  { id: 'read', title: 'Jen číst', desc: 'AI může hledat a číst poštu, nic nemění.' },
+  { id: 'draft', title: 'Koncepty', desc: 'AI třídí, označuje, píše poznámky a koncepty. Nic neodešle.' },
+  { id: 'send_with_approval', title: 'Odeslat se schválením', desc: 'AI připraví e-mail, odejde až po vašem schválení.' },
+  { id: 'send', title: 'Odesílat samostatně', desc: 'AI odesílá bez ptaní. Vše je v aktivitě AI.' },
+];
+
+interface Form {
+  name: string;
+  email: string;
+  displayName: string;
+  imapHost: string;
+  imapPort: number;
+  imapSecure: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  user: string;
+  password: string;
+  signature: string;
+  initialSyncDays: number;
+  syncIntervalMinutes: number;
+  level: AiPermissionLevel;
+  allowMove: boolean;
+  allowTrash: boolean;
+  allowPermanentDelete: boolean;
+}
+
+const blank: Form = {
+  name: '',
+  email: '',
+  displayName: '',
+  imapHost: '',
+  imapPort: 993,
+  imapSecure: true,
+  smtpHost: '',
+  smtpPort: 465,
+  smtpSecure: true,
+  user: '',
+  password: '',
+  signature: '',
+  initialSyncDays: 90,
+  syncIntervalMinutes: 5,
+  level: 'draft',
+  allowMove: true,
+  allowTrash: true,
+  allowPermanentDelete: false,
+};
+
+const fromAccount = (a: AccountView): Form => ({
+  name: a.name,
+  email: a.email,
+  displayName: a.displayName,
+  imapHost: a.imap.host,
+  imapPort: a.imap.port,
+  imapSecure: a.imap.secure,
+  smtpHost: a.smtp.host,
+  smtpPort: a.smtp.port,
+  smtpSecure: a.smtp.secure,
+  user: a.imap.user,
+  password: '',
+  signature: a.signature,
+  initialSyncDays: a.settings.initialSyncDays,
+  syncIntervalMinutes: a.settings.syncIntervalMinutes,
+  level: a.aiPolicy.level,
+  allowMove: a.aiPolicy.allowMove,
+  allowTrash: a.aiPolicy.allowTrash,
+  allowPermanentDelete: a.aiPolicy.allowPermanentDelete,
+});
+
+function AccountEditor({ account, onDone, guard, notifyAdded }: { account: AccountView | null; onDone: () => void; guard: Guard; notifyAdded: (t: string) => void }) {
+  const [f, setF] = useState<Form>(account ? fromAccount(account) : blank);
+  const [busy, setBusy] = useState(false);
+  const [test, setTest] = useState<string | null>(null);
+  const [advanced, setAdvanced] = useState(false);
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
+  const domain = f.email.split('@')[1]?.toLowerCase() ?? '';
+  const preset = PRESETS[domain];
+
+  // New accounts: servers stay empty and are discovered by the core when saving, unless the user
+  // opened "Servery" and filled or discovered them (manual = true).
+  const [manual, setManual] = useState(!!account);
+  const [found, setFound] = useState<string | null>(null);
+  const SERVER_KEYS = new Set<keyof Form>(['imapHost', 'imapPort', 'imapSecure', 'smtpHost', 'smtpPort', 'smtpSecure', 'user']);
+  const setField = <K extends keyof Form>(k: K, v: Form[K]) => {
+    if (SERVER_KEYS.has(k)) setManual(true);
+    set(k, v);
+  };
+
+  const discoverNow = async () => {
+    if (!domain) return;
+    setFound('Hledám nastavení…');
+    const r = await guard(api.discover(f.email));
+    if (!r) {
+      const p = PRESETS[domain];
+      setF((x) => ({
+        ...x,
+        imapHost: p ? p.imap[0] : `imap.${domain}`,
+        imapPort: p ? p.imap[1] : 993,
+        imapSecure: p ? p.imap[2] : true,
+        smtpHost: p ? p.smtp[0] : `smtp.${domain}`,
+        smtpPort: p ? p.smtp[1] : 465,
+        smtpSecure: p ? p.smtp[2] : true,
+      }));
+      setFound('Automaticky nenalezeno – doplněn odhad, zkontrolujte ho.');
+    } else {
+      setF((x) => ({
+        ...x,
+        imapHost: r.imap.host,
+        imapPort: r.imap.port,
+        imapSecure: r.imap.secure,
+        smtpHost: r.smtp.host,
+        smtpPort: r.smtp.port,
+        smtpSecure: r.smtp.secure,
+        user: r.imap.user === x.email ? '' : r.imap.user,
+      }));
+      setFound(`Nalezeno přes ${r.source}`);
+    }
+    setManual(true);
+  };
+
+  const toggleServers = () => {
+    const open = !advanced;
+    setAdvanced(open);
+    if (open && !account && !manual && domain) void discoverNow();
+  };
+
+  const save = async () => {
+    setBusy(true);
+    const user = f.user || f.email;
+    const common = {
+      name: f.name || f.email,
+      displayName: f.displayName,
+      imap: { host: f.imapHost, port: f.imapPort, secure: f.imapSecure, user },
+      smtp: { host: f.smtpHost, port: f.smtpPort, secure: f.smtpSecure, user },
+      signature: f.signature,
+      settings: { initialSyncDays: f.initialSyncDays, syncIntervalMinutes: f.syncIntervalMinutes },
+      aiPolicy: { level: f.level, allowMove: f.allowMove, allowTrash: f.allowTrash, allowPermanentDelete: f.allowPermanentDelete },
+    };
+    let ok: unknown;
+    if (account) {
+      ok = await guard(api.updateAccount(account.id, { ...common, ...(f.password ? { imapPassword: f.password, smtpPassword: f.password } : {}) }), 'Účet uložen');
+    } else {
+      const input = manual ? common : { ...common, imap: undefined, smtp: undefined };
+      const r = await guard(api.addAccount({ ...input, email: f.email, imapPassword: f.password }));
+      if (r) notifyAdded(r.discoveredVia ? `Účet přidán (servery zjištěny přes ${r.discoveredVia}), synchronizuji…` : 'Účet přidán, synchronizuji…');
+      ok = r;
+    }
+    setBusy(false);
+    if (ok) onDone();
+  };
+
+  const runTest = async () => {
+    if (!account) return;
+    setTest('Testuji…');
+    const r = await guard(api.testAccount(account.id));
+    setTest(r ? `IMAP: ${r.imap.ok ? '✓' : `✗ ${r.imap.error}`}   SMTP: ${r.smtp.ok ? '✓' : `✗ ${r.smtp.error}`}` : null);
+  };
+
+  const remove = async () => {
+    if (!account || !confirm(`Odebrat účet ${account.email}? Lokální kopie pošty se smaže, na serveru zůstane vše.`)) return;
+    if (await guard(api.removeAccount(account.id), 'Účet odebrán')) onDone();
+  };
+
+  return (
+    <div className="card">
+      <h2>{account ? account.email : 'Přidat účet'}</h2>
+      <div className="grid2">
+        <label className="field">
+          <span>E-mail</span>
+          <input type="email" value={f.email} disabled={!!account} onChange={(e) => set('email', e.target.value)} autoFocus={!account} />
+        </label>
+        <label className="field">
+          <span>Heslo</span>
+          <input type="password" value={f.password} placeholder={account ? '(beze změny)' : ''} onChange={(e) => set('password', e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Jméno odesílatele</span>
+          <input value={f.displayName} onChange={(e) => set('displayName', e.target.value)} placeholder="Jan Novák" />
+        </label>
+        <label className="field">
+          <span>Název účtu</span>
+          <input value={f.name} onChange={(e) => set('name', e.target.value)} placeholder={f.email || 'Práce'} />
+        </label>
+      </div>
+      {preset?.note && <p className="hint">{preset.note}</p>}
+
+      <div className="servers-head">
+        <button className="link" onClick={toggleServers}>
+          {advanced ? '▾' : '▸'} Servery
+        </button>
+        <span className="hint">{found ?? (!account && !manual ? 'zjistí se automaticky z e-mailu' : '')}</span>
+        {advanced && !account && domain && (
+          <button className="link" onClick={discoverNow}>
+            Zjistit znovu
+          </button>
+        )}
+      </div>
+      {advanced && (
+        <div className="grid3">
+          <label className="field">
+            <span>IMAP server</span>
+            <input value={f.imapHost} onChange={(e) => setField('imapHost', e.target.value)} />
+          </label>
+          <label className="field small">
+            <span>Port</span>
+            <input type="number" value={f.imapPort} onChange={(e) => setField('imapPort', Number(e.target.value))} />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={f.imapSecure} onChange={(e) => setField('imapSecure', e.target.checked)} /> SSL/TLS
+          </label>
+          <label className="field">
+            <span>SMTP server</span>
+            <input value={f.smtpHost} onChange={(e) => setField('smtpHost', e.target.value)} />
+          </label>
+          <label className="field small">
+            <span>Port</span>
+            <input type="number" value={f.smtpPort} onChange={(e) => setField('smtpPort', Number(e.target.value))} />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={f.smtpSecure} onChange={(e) => setField('smtpSecure', e.target.checked)} /> SSL/TLS <span className="muted">(vypnuto = STARTTLS)</span>
+          </label>
+          <label className="field">
+            <span>Uživatel</span>
+            <input value={f.user} placeholder={f.email} onChange={(e) => setField('user', e.target.value)} />
+          </label>
+          <label className="field small">
+            <span>Stáhnout dní</span>
+            <input type="number" value={f.initialSyncDays} onChange={(e) => set('initialSyncDays', Number(e.target.value))} title="0 = vše" />
+          </label>
+          <label className="field small">
+            <span>Sync (min)</span>
+            <input type="number" value={f.syncIntervalMinutes} onChange={(e) => set('syncIntervalMinutes', Number(e.target.value))} />
+          </label>
+        </div>
+      )}
+
+      <label className="field">
+        <span>Podpis</span>
+        <textarea rows={3} value={f.signature} onChange={(e) => set('signature', e.target.value)} />
+      </label>
+
+      <h3>Oprávnění AI</h3>
+      <div className="levels">
+        {LEVELS.map((l) => (
+          <label key={l.id} className={`level ${f.level === l.id ? 'on' : ''}`}>
+            <input type="radio" name="level" checked={f.level === l.id} onChange={() => set('level', l.id)} />
+            <strong>{l.title}</strong>
+            <span className="muted">{l.desc}</span>
+          </label>
+        ))}
+      </div>
+      <div className="checks">
+        <label className="check">
+          <input type="checkbox" checked={f.allowMove} disabled={f.level === 'read'} onChange={(e) => set('allowMove', e.target.checked)} /> Přesouvat a archivovat
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={f.allowTrash} disabled={f.level === 'read'} onChange={(e) => set('allowTrash', e.target.checked)} /> Mazat do koše
+        </label>
+        <label className="check warn">
+          <input type="checkbox" checked={f.allowPermanentDelete} disabled={f.level === 'read'} onChange={(e) => set('allowPermanentDelete', e.target.checked)} /> Trvale mazat (nevratné)
+        </label>
+      </div>
+
+      <div className="actions">
+        <button className="primary" disabled={busy || !f.email || (!account && !f.password)} onClick={save}>
+          {busy ? (account || manual ? 'Ověřuji…' : 'Zjišťuji servery a ověřuji…') : account ? 'Uložit' : 'Přidat účet'}
+        </button>
+        <button onClick={onDone}>Zrušit</button>
+        {account && <button onClick={runTest}>Otestovat připojení</button>}
+        <span className="grow" />
+        {account && (
+          <button className="danger" onClick={remove}>
+            Odebrat účet
+          </button>
+        )}
+      </div>
+      {test && <p className="hint mono">{test}</p>}
+    </div>
+  );
+}
+
+function McpCard({ guard }: { guard: Guard }) {
+  const [info, setInfo] = useState<Awaited<ReturnType<typeof api.mcpInfo>> | null>(null);
+  const [reveal, setReveal] = useState(false);
+  useEffect(() => {
+    void guard(api.mcpInfo()).then((i) => i && setInfo(i));
+  }, [guard]);
+  if (!info) return null;
+  const copy = (s: string) => void navigator.clipboard.writeText(s);
+  return (
+    <div className="card">
+      <h2>Připojení AI (MCP)</h2>
+      <p>
+        Stav: {info.url && !info.error ? <span className="ok">● běží na {info.url}</span> : <span className="warn">● {info.error ?? 'neběží'}</span>}
+      </p>
+      <div className="snippet">
+        <div className="snippet-head">
+          <span>Claude Code (doporučeno)</span>
+          <button className="link" onClick={() => copy(info.claudeCodeStdio)}>
+            Kopírovat
+          </button>
+        </div>
+        <pre>{info.claudeCodeStdio}</pre>
+      </div>
+      <div className="snippet">
+        <div className="snippet-head">
+          <span>Claude Desktop – claude_desktop_config.json</span>
+          <button className="link" onClick={() => copy(info.claudeDesktopJson)}>
+            Kopírovat
+          </button>
+        </div>
+        <pre>{info.claudeDesktopJson}</pre>
+      </div>
+      <div className="snippet">
+        <div className="snippet-head">
+          <span>HTTP s tokenem (jiní klienti)</span>
+          <span>
+            <button className="link" onClick={() => setReveal(!reveal)}>
+              {reveal ? 'Skrýt' : 'Ukázat'} token
+            </button>{' '}
+            <button className="link" onClick={() => copy(info.claudeCodeHttp)}>
+              Kopírovat
+            </button>
+          </span>
+        </div>
+        <pre>{reveal ? info.claudeCodeHttp : info.claudeCodeHttp.replace(info.token, '••••••••')}</pre>
+      </div>
+      <p className="hint">Stdio varianta se připojí k této běžící aplikaci, takže AI vidí stejná data a stejné změny jako vy.</p>
+    </div>
+  );
+}
+
+function AppearanceCard() {
+  const [theme, setThemeState] = useState<ThemeMode>(getTheme());
+  const choose = (t: ThemeMode) => {
+    setTheme(t);
+    setThemeState(t);
+  };
+  return (
+    <div className="card">
+      <h2>Vzhled</h2>
+      <div className="chips">
+        {[
+          ['system', 'Podle systému'],
+          ['light', 'Světlý'],
+          ['dark', 'Tmavý'],
+        ].map(([k, v]) => (
+          <button key={k} className={`chip ${theme === k ? 'on' : ''}`} onClick={() => choose(k as ThemeMode)}>
+            {v}
+          </button>
+        ))}
+      </div>
+      <p className="hint">Klávesové zkratky: j/k další/předchozí, r odpovědět, a všem, f přeposlat, e archivovat, # koš, s hvězdička, u nepřečtené, c nová zpráva, / hledat, Ctrl+Enter odeslat.</p>
+    </div>
+  );
+}
+
+export function Settings(p: { accounts: AccountView[]; onChanged: () => void; guard: Guard; notify: (t: string) => void }) {
+  const [editing, setEditing] = useState<AccountView | 'new' | null>(p.accounts.length ? null : 'new');
+  const done = () => {
+    setEditing(null);
+    p.onChanged();
+  };
+  return (
+    <section className="page">
+      <h1>Nastavení</h1>
+      <div className="card">
+        <div className="card-head">
+          <h2>Účty</h2>
+          {editing === null && (
+            <button className="primary" onClick={() => setEditing('new')}>
+              + Přidat účet
+            </button>
+          )}
+        </div>
+        {!p.accounts.length && editing === null && <p className="muted">Zatím žádný účet.</p>}
+        {p.accounts.map((a) => (
+          <div key={a.id} className="acc-row">
+            <div>
+              <strong>{a.name}</strong> <span className="muted">{a.email}</span>
+              <div className="muted small">
+                {a.imap.host} · AI: {LEVELS.find((l) => l.id === a.aiPolicy.level)?.title}
+              </div>
+            </div>
+            <button onClick={() => setEditing(a)}>Upravit</button>
+          </div>
+        ))}
+      </div>
+      {editing && <AccountEditor key={editing === 'new' ? 'new' : editing.id} account={editing === 'new' ? null : editing} onDone={done} guard={p.guard} notifyAdded={p.notify} />}
+      <McpCard guard={p.guard} />
+      <AppearanceCard />
+    </section>
+  );
+}

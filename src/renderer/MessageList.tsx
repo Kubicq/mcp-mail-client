@@ -1,0 +1,170 @@
+import { useEffect, useRef, useState } from 'react';
+import type { AccountView, FolderView, MessageSummary } from './api.js';
+import type { Mailbox } from './Sidebar.js';
+import { FOLDER_LABEL, fmtDate, hue, initials, who } from './util.js';
+import { Tag, tagStyle, visibleTags } from './Tag.js';
+
+export interface Filters {
+  text: string;
+  everywhere?: boolean;
+  unread?: boolean;
+  flagged?: boolean;
+  attachments?: boolean;
+}
+
+interface BulkActions {
+  move: (dest: string, label: string) => Promise<void>;
+  flag: (change: { seen?: boolean; flagged?: boolean }, label?: string) => unknown;
+  deleteForever: () => Promise<void>;
+}
+
+export function MessageList(p: {
+  list: { total: number; messages: MessageSummary[] };
+  accounts: AccountView[];
+  folders: Record<string, FolderView[]>;
+  mailbox: Mailbox;
+  filters: Filters;
+  onFilters: (f: Filters) => void;
+  selected: number[];
+  activeId: number | null;
+  onSelect: (ids: number[]) => void;
+  onOpen: (id: number) => void;
+  onMore: () => void;
+  onBulk: BulkActions;
+  onTag: (tag: string) => void;
+}) {
+  const [text, setText] = useState(p.filters.text);
+  const lastClicked = useRef<number | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => text !== p.filters.text && p.onFilters({ ...p.filters, text }), 250);
+    return () => clearTimeout(t);
+  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    listRef.current?.querySelector('.row.active')?.scrollIntoView({ block: 'nearest' });
+  }, [p.activeId]);
+
+  const folder = p.mailbox.accountId
+    ? p.folders[p.mailbox.accountId]?.find((f) => f.path === p.mailbox.folder || f.specialUse === p.mailbox.folder)
+    : undefined;
+  const title = folder
+    ? `${FOLDER_LABEL[folder.specialUse ?? ''] ?? folder.name}`
+    : `${FOLDER_LABEL[p.mailbox.folder] ?? p.mailbox.folder}${p.accounts.length > 1 ? ' – všechny účty' : ''}`;
+  const accName = (id: string) => p.accounts.find((a) => a.id === id)?.name ?? id;
+  const multi = p.accounts.length > 1 && !p.mailbox.accountId;
+  const folderName = (m: MessageSummary) => FOLDER_LABEL[m.folderSpecialUse ?? ''] ?? m.folder;
+
+  const click = (e: React.MouseEvent, id: number) => {
+    if (e.ctrlKey || e.metaKey) {
+      p.onSelect(p.selected.includes(id) ? p.selected.filter((x) => x !== id) : [...p.selected, id]);
+    } else if (e.shiftKey && lastClicked.current !== null) {
+      const ids = p.list.messages.map((m) => m.id);
+      const [a, b] = [ids.indexOf(lastClicked.current), ids.indexOf(id)].sort((x, y) => x - y);
+      p.onSelect(ids.slice(a, b! + 1));
+    } else {
+      p.onOpen(id);
+    }
+    lastClicked.current = id;
+  };
+
+  const chip = (key: 'unread' | 'flagged' | 'attachments', label: string) => (
+    <button className={`chip ${p.filters[key] ? 'on' : ''}`} onClick={() => p.onFilters({ ...p.filters, [key]: !p.filters[key] })}>
+      {label}
+    </button>
+  );
+
+  return (
+    <section className="list">
+      <header className="list-head">
+        <div className="search-wrap">
+          <input id="search" type="search" placeholder="Hledat (/)…" value={text} onChange={(e) => setText(e.target.value)} />
+        </div>
+        <div className="chips">
+          {chip('unread', 'Nepřečtené')}
+          {chip('flagged', '★')}
+          {chip('attachments', '📎')}
+          {p.filters.text && (
+            <button className={`chip ${p.filters.everywhere ? 'on' : ''}`} onClick={() => p.onFilters({ ...p.filters, everywhere: !p.filters.everywhere })} title="Hledat ve všech složkách">
+              Všude
+            </button>
+          )}
+        </div>
+        <div className="list-title">
+          {p.mailbox.tag ? (
+            <strong className="list-tag-title">
+              <span className="tag-dot" style={tagStyle(p.mailbox.tag)} aria-hidden />
+              {p.mailbox.tag}
+            </strong>
+          ) : (
+            <strong>{p.filters.text && p.filters.everywhere ? 'Výsledky hledání' : title}</strong>
+          )}
+          <span className="muted">{p.list.total}</span>
+        </div>
+      </header>
+
+      {p.selected.length > 1 && (
+        <div className="bulkbar">
+          <span>Vybráno {p.selected.length}</span>
+          <button onClick={() => p.onBulk.flag({ seen: true }, 'Označeno jako přečtené')}>Přečteno</button>
+          <button onClick={() => p.onBulk.move('archive', 'Archivováno')}>Archivovat</button>
+          <button onClick={() => p.onBulk.move('trash', 'Přesunuto do koše')}>Koš</button>
+          <button className="link" onClick={() => p.onSelect([])}>
+            Zrušit
+          </button>
+        </div>
+      )}
+
+      <div className="rows" ref={listRef}>
+        {p.list.messages.map((m) => {
+          const name = who(m.from) || '(bez odesílatele)';
+          const isSent = m.folderSpecialUse === 'sent' || m.folderSpecialUse === 'drafts';
+          const shown = isSent ? `Komu: ${m.to.map((a) => a.name || a.address).join(', ')}` : name;
+          const tags = visibleTags(m.flags.keywords);
+          return (
+            <div
+              key={m.id}
+              className={`row ${m.flags.seen ? '' : 'unread'} ${p.activeId === m.id ? 'active' : ''} ${p.selected.includes(m.id) ? 'selected' : ''}`}
+              onClick={(e) => click(e, m.id)}
+              role="button"
+              tabIndex={-1}
+            >
+              <div className="avatar" style={{ background: `hsl(${hue(m.from?.address ?? '')} 55% 52%)` }} aria-hidden>
+                {initials(name)}
+              </div>
+              <div className="row-main">
+                <div className="row-top">
+                  <span className="row-from">{shown}</span>
+                  <span className="row-date">{fmtDate(m.date)}</span>
+                </div>
+                <div className="row-subject">
+                  {m.flags.flagged && <span className="star">★</span>}
+                  {m.flags.answered && <span className="muted" title="Odpovězeno">↩ </span>}
+                  {m.subject || '(bez předmětu)'}
+                  {m.hasAttachments && <span className="muted"> 📎</span>}
+                </div>
+                <div className="row-snippet">{m.snippet}</div>
+                {(multi || p.mailbox.tag || tags.length > 0) && (
+                  <div className="row-tags">
+                    {multi && <span className="tag acc">{accName(m.accountId)}</span>}
+                    {p.mailbox.tag && <span className="tag">{folderName(m)}</span>}
+                    {tags.map((k) => (
+                      <Tag key={k} name={k} onOpen={k === p.mailbox.tag ? undefined : p.onTag} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+        {!p.list.messages.length && <div className="empty">Žádné zprávy</div>}
+        {p.list.messages.length < p.list.total && (
+          <button className="more" onClick={p.onMore}>
+            Načíst další ({p.list.total - p.list.messages.length})
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

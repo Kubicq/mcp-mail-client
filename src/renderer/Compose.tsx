@@ -1,0 +1,168 @@
+import { useEffect, useRef, useState } from 'react';
+import { api, type AccountView, type SendInput } from './api.js';
+import { joinAddresses, parseAddresses } from './util.js';
+
+type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
+
+/** Address input with suggestions from the contact history. */
+function AddressField({ label, value, onChange, autoFocus }: { label: string; value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+  const [sugg, setSugg] = useState<{ address: string; name: string }[]>([]);
+  const last = value.split(/[,;]\s*/).pop()?.trim() ?? '';
+  useEffect(() => {
+    if (last.length < 2) return setSugg([]);
+    const t = setTimeout(async () => setSugg((await api.contacts(last)).filter((c) => !value.includes(c.address))), 150);
+    return () => clearTimeout(t);
+  }, [last]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pick = (c: { address: string; name: string }) => {
+    const parts = value.split(/[,;]\s*/);
+    parts[parts.length - 1] = c.name ? `${c.name} <${c.address}>` : c.address;
+    onChange(`${parts.join(', ')}, `);
+    setSugg([]);
+  };
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <div className="field-wrap">
+        <input value={value} onChange={(e) => onChange(e.target.value)} autoFocus={autoFocus} onKeyDown={(e) => e.key === 'Tab' && sugg[0] && last && (e.preventDefault(), pick(sugg[0]))} />
+        {sugg.length > 0 && (
+          <div className="suggest">
+            {sugg.map((c) => (
+              <button key={c.address} type="button" onMouseDown={(e) => (e.preventDefault(), pick(c))}>
+                {c.name} <span className="muted">{c.address}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </label>
+  );
+}
+
+export function Compose(p: { initial: SendInput; accounts: AccountView[]; onClose: () => void; onSent: (text: string) => void; guard: Guard }) {
+  const [accountId, setAccountId] = useState(p.initial.accountId);
+  const [to, setTo] = useState(joinAddresses(p.initial.to));
+  const [cc, setCc] = useState(joinAddresses(p.initial.cc));
+  const [bcc, setBcc] = useState(joinAddresses(p.initial.bcc));
+  const [showCc, setShowCc] = useState(!!(p.initial.cc?.length || p.initial.bcc?.length));
+  const [subject, setSubject] = useState(p.initial.subject);
+  const [text, setText] = useState(p.initial.text ?? '');
+  const [files, setFiles] = useState<NonNullable<SendInput['attachments']>>(p.initial.attachments ?? []);
+  const [busy, setBusy] = useState(false);
+  const body = useRef<HTMLTextAreaElement>(null);
+  const isReply = !!p.initial.replyToMessageId;
+
+  useEffect(() => {
+    if (isReply) {
+      body.current?.focus();
+      body.current?.setSelectionRange(0, 0);
+    }
+  }, [isReply]);
+
+  const input = (): SendInput => ({
+    ...p.initial,
+    accountId,
+    to: parseAddresses(to),
+    cc: parseAddresses(cc),
+    bcc: parseAddresses(bcc),
+    subject,
+    text,
+    html: undefined,
+    attachments: files,
+  });
+
+  const send = async () => {
+    const i = input();
+    if (!i.to.length && !i.cc?.length && !i.bcc?.length) return alert('Zadejte alespoň jednoho příjemce.');
+    if (!subject.trim() && !confirm('Odeslat bez předmětu?')) return;
+    setBusy(true);
+    const r = await p.guard(api.send(i));
+    setBusy(false);
+    if (r) p.onSent(r.status === 'sent' ? 'Odesláno' : 'Čeká na schválení');
+  };
+
+  const draft = async () => {
+    setBusy(true);
+    const r = await p.guard(api.saveDraft(input()));
+    setBusy(false);
+    if (r) p.onSent('Uloženo do konceptů');
+  };
+
+  const close = () => {
+    if ((text.trim() && text !== p.initial.text) || files.length > (p.initial.attachments?.length ?? 0)) {
+      if (!confirm('Zahodit rozepsanou zprávu?')) return;
+    }
+    p.onClose();
+  };
+
+  return (
+    <div className="compose-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div
+        className="compose"
+        role="dialog"
+        aria-label="Nová zpráva"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') close();
+          if (e.key === 'Enter' && e.ctrlKey) void send();
+        }}
+      >
+        <header>
+          <strong>{isReply ? 'Odpověď' : subject.startsWith('Fwd:') ? 'Přeposlat' : 'Nová zpráva'}</strong>
+          <button className="icon" onClick={close} aria-label="Zavřít">
+            ×
+          </button>
+        </header>
+        <label className="field">
+          <span>Od</span>
+          <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+            {p.accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.displayName ? `${a.displayName} <${a.email}>` : a.email}
+              </option>
+            ))}
+          </select>
+        </label>
+        <AddressField label="Komu" value={to} onChange={setTo} autoFocus={!isReply} />
+        {showCc ? (
+          <>
+            <AddressField label="Kopie" value={cc} onChange={setCc} />
+            <AddressField label="Skrytá" value={bcc} onChange={setBcc} />
+          </>
+        ) : (
+          <button className="link cc-toggle" onClick={() => setShowCc(true)}>
+            Kopie / Skrytá
+          </button>
+        )}
+        <label className="field">
+          <span>Předmět</span>
+          <input value={subject} onChange={(e) => setSubject(e.target.value)} />
+        </label>
+        <textarea ref={body} className="compose-body" value={text} onChange={(e) => setText(e.target.value)} placeholder="Text zprávy… (podpis se připojí automaticky)" />
+        {files.length > 0 && (
+          <div className="attachments">
+            {files.map((f, i) => (
+              <span key={i} className="att">
+                📎 {f.filename}
+                <button className="icon" onClick={() => setFiles(files.filter((_, j) => j !== i))} aria-label="Odebrat">
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <footer>
+          <button className="primary" disabled={busy} onClick={send} title="Ctrl+Enter">
+            {busy ? 'Odesílám…' : 'Odeslat'}
+          </button>
+          <button disabled={busy} onClick={draft}>
+            Uložit koncept
+          </button>
+          <button onClick={async () => setFiles([...files, ...(await api.pickFiles())])}>📎 Příloha</button>
+          <span className="grow" />
+          <button className="link" onClick={close}>
+            Zahodit
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}

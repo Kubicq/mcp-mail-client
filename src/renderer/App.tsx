@@ -1,0 +1,276 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, onChange, type AccountView, type FolderView, type MessageSummary, type SendInput } from './api.js';
+import { Sidebar, type Mailbox, type TagInfo } from './Sidebar.js';
+import { MessageList, type Filters } from './MessageList.js';
+import { Reader } from './Reader.js';
+import { Compose } from './Compose.js';
+import { Settings } from './Settings.js';
+import { Approvals, Activity } from './AiViews.js';
+
+export type View = { kind: 'mail' } | { kind: 'settings' } | { kind: 'approvals' } | { kind: 'activity' };
+
+const PAGE = 100;
+
+export function App() {
+  const [accounts, setAccounts] = useState<AccountView[]>([]);
+  const [folders, setFolders] = useState<Record<string, FolderView[]>>({});
+  const [tags, setTags] = useState<TagInfo[]>([]);
+  const [view, setView] = useState<View>({ kind: 'mail' });
+  const [mailbox, setMailbox] = useState<Mailbox>({ folder: 'inbox' });
+  const [filters, setFilters] = useState<Filters>({ text: '' });
+  const [list, setList] = useState<{ total: number; messages: MessageSummary[] }>({ total: 0, messages: [] });
+  const [limit, setLimit] = useState(PAGE);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const [compose, setCompose] = useState<SendInput | null>(null);
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [toast, setToast] = useState<{ text: string; undo?: number; error?: boolean } | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const toastTimer = useRef<number>(0);
+
+  const notify = useCallback((text: string, opts: { undo?: number; error?: boolean } = {}) => {
+    setToast({ text, ...opts });
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), opts.error ? 8000 : 5000);
+  }, []);
+  const guard = useCallback(
+    async <T,>(p: Promise<T>, okText?: string): Promise<T | undefined> => {
+      try {
+        const r = await p;
+        const undo = (r as { auditId?: number } | undefined)?.auditId;
+        if (okText) notify(okText, { undo });
+        return r;
+      } catch (e) {
+        notify((e as Error).message, { error: true });
+        return undefined;
+      }
+    },
+    [notify],
+  );
+
+  const loadAccounts = useCallback(async () => {
+    const accs = await api.listAccounts();
+    setAccounts(accs);
+    const f: Record<string, FolderView[]> = {};
+    for (const a of accs) f[a.id] = await api.folders(a.id);
+    setFolders(f);
+    setTags(await api.tags());
+    setPendingApprovals((await api.approvals('pending')).length);
+    if (!accs.length) setView({ kind: 'settings' });
+  }, []);
+
+  const loadList = useCallback(async () => {
+    const r = await api.search({
+      accountId: mailbox.accountId,
+      folder: mailbox.tag || (filters.text && filters.everywhere) ? undefined : mailbox.folder,
+      keyword: mailbox.tag,
+      text: filters.text || undefined,
+      unread: filters.unread || undefined,
+      flagged: filters.flagged || undefined,
+      hasAttachment: filters.attachments || undefined,
+      limit,
+    });
+    setList(r);
+  }, [mailbox, filters, limit]);
+
+  useEffect(() => {
+    void loadAccounts();
+  }, [loadAccounts]);
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  // Live updates from sync / AI: refresh lists, debounced.
+  useEffect(() => {
+    let t = 0;
+    return onChange((c) => {
+      window.clearTimeout(t);
+      t = window.setTimeout(() => {
+        void loadList();
+        if (c.kind.startsWith('account') || c.kind.startsWith('folder') || c.kind.startsWith('message')) void loadAccounts();
+      }, 300);
+    });
+  }, [loadList, loadAccounts]);
+
+  const openMailbox = (m: Mailbox) => {
+    setMailbox(m);
+    setView({ kind: 'mail' });
+    setSelected([]);
+    setActiveId(null);
+    setLimit(PAGE);
+  };
+  const openTag = (tag: string) => openMailbox({ folder: '', tag });
+
+  const ids = selected.length ? selected : activeId ? [activeId] : [];
+  const nextAfter = (gone: number[]) => {
+    const idx = list.messages.findIndex((m) => m.id === activeId);
+    const rest = list.messages.filter((m) => !gone.includes(m.id));
+    const next = rest[Math.min(Math.max(idx, 0), rest.length - 1)];
+    setActiveId(next?.id ?? null);
+    setSelected([]);
+  };
+
+  const actions = useMemo(
+    () => ({
+      move: async (dest: string, label: string) => {
+        if (!ids.length) return;
+        const r = await guard(api.move(ids, dest), `${label}: ${ids.length}`);
+        if (r) nextAfter(ids);
+      },
+      flag: (change: Parameters<typeof api.setFlags>[1], label?: string) => ids.length && guard(api.setFlags(ids, change), label),
+      deleteForever: async () => {
+        if (!ids.length || !confirm(`Trvale smazat ${ids.length} zpráv? Tuto akci nelze vrátit.`)) return;
+        const r = await guard(api.deletePermanently(ids), 'Smazáno');
+        if (r) nextAfter(ids);
+      },
+      reply: async (all: boolean) => activeId && setCompose((await guard(api.replyInput(activeId, all))) ?? null),
+      forward: async () => activeId && setCompose((await guard(api.forwardInput(activeId))) ?? null),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ids.join(','), activeId, list],
+  );
+
+  const newMessage = () => {
+    const acc = mailbox.accountId ?? accounts[0]?.id;
+    if (!acc) return setView({ kind: 'settings' });
+    setCompose({ accountId: acc, to: [], subject: '', text: '' });
+  };
+
+  const syncNow = async () => {
+    setSyncing(true);
+    const r = await guard(api.sync());
+    setSyncing(false);
+    const errs = r?.flatMap((x) => x.errors) ?? [];
+    if (errs.length) notify(`Synchronizace: ${errs[0]}`, { error: true });
+    void loadAccounts();
+  };
+
+  // Keyboard shortcuts (ignored while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target instanceof Element ? e.target : null;
+      if (t?.closest('input, textarea, select, [contenteditable]') || compose || e.ctrlKey || e.metaKey || e.altKey) return;
+      const msgs = list.messages;
+      const i = msgs.findIndex((m) => m.id === activeId);
+      const go = (d: number) => {
+        const n = msgs[Math.min(Math.max(i + d, 0), msgs.length - 1)];
+        if (n) {
+          setActiveId(n.id);
+          setSelected([]);
+        }
+      };
+      const map: Record<string, () => void> = {
+        j: () => go(1),
+        ArrowDown: () => go(1),
+        k: () => go(-1),
+        ArrowUp: () => go(-1),
+        e: () => void actions.move('archive', 'Archivováno'),
+        '#': () => void actions.move('trash', 'Přesunuto do koše'),
+        Delete: () => void actions.move('trash', 'Přesunuto do koše'),
+        '!': () => void actions.move('junk', 'Označeno jako spam'),
+        r: () => void actions.reply(false),
+        a: () => void actions.reply(true),
+        f: () => void actions.forward(),
+        s: () => void actions.flag({ flagged: !msgs[i]?.flags.flagged }),
+        u: () => void actions.flag({ seen: false }),
+        c: newMessage,
+        '/': () => document.getElementById('search')?.focus(),
+      };
+      const fn = map[e.key];
+      if (fn && view.kind === 'mail') {
+        e.preventDefault();
+        fn();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  return (
+    <div className="app">
+      <Sidebar
+        accounts={accounts}
+        folders={folders}
+        tags={tags}
+        mailbox={mailbox}
+        view={view}
+        pendingApprovals={pendingApprovals}
+        syncing={syncing}
+        onMailbox={openMailbox}
+        onView={setView}
+        onCompose={newMessage}
+        onSync={syncNow}
+      />
+      {view.kind === 'mail' && (
+        <>
+          <MessageList
+            list={list}
+            accounts={accounts}
+            mailbox={mailbox}
+            folders={folders}
+            filters={filters}
+            onFilters={(f) => {
+              setFilters(f);
+              setLimit(PAGE);
+            }}
+            selected={selected}
+            activeId={activeId}
+            onSelect={setSelected}
+            onOpen={(id) => {
+              setActiveId(id);
+              setSelected([]);
+            }}
+            onMore={() => setLimit((l) => l + PAGE)}
+            onBulk={actions}
+            onTag={openTag}
+          />
+          <Reader
+            key={activeId ?? 'none'}
+            messageId={activeId}
+            selectedCount={selected.length}
+            accounts={accounts}
+            folders={folders}
+            actions={actions}
+            guard={guard}
+            onTag={openTag}
+          />
+        </>
+      )}
+      {view.kind === 'settings' && <Settings accounts={accounts} onChanged={loadAccounts} guard={guard} notify={(t) => notify(t)} />}
+      {view.kind === 'approvals' && <Approvals guard={guard} onChanged={loadAccounts} />}
+      {view.kind === 'activity' && <Activity guard={guard} />}
+      {compose && (
+        <Compose
+          initial={compose}
+          accounts={accounts}
+          onClose={() => setCompose(null)}
+          guard={guard}
+          onSent={(text) => {
+            setCompose(null);
+            notify(text);
+          }}
+        />
+      )}
+      {toast && (
+        <div className={`toast ${toast.error ? 'error' : ''}`} role="status">
+          <span>{toast.text}</span>
+          {toast.undo && (
+            <button
+              className="link"
+              onClick={async () => {
+                const u = toast.undo!;
+                setToast(null);
+                await guard(api.undo(u), 'Vráceno zpět');
+              }}
+            >
+              Zpět
+            </button>
+          )}
+          <button className="icon" aria-label="Zavřít" onClick={() => setToast(null)}>
+            ×
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

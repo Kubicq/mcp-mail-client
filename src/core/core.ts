@@ -1,0 +1,509 @@
+import { EventEmitter } from 'node:events';
+import { randomBytes } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { Database } from './db/database.js';
+import { Store } from './store.js';
+import { AiStore } from './ai-store.js';
+import { stripQuoted } from './extract.js';
+import { discoverAccount, type DiscoverDeps, type DiscoveredConfig } from './discover.js';
+import { AccountSession, imapFlagNames } from './imap/session.js';
+import { FileSecretStore, secretKey, type SecretStore } from './secrets.js';
+import { buildRaw, smtpSend, smtpVerify } from './smtp/compose.js';
+import type {
+  Account,
+  AccountSettings,
+  AiPolicy,
+  Change,
+  Folder,
+  MessageDetail,
+  MessageFlags,
+  NewAccountInput,
+  SearchQuery,
+  SearchResult,
+  SendInput,
+  SendResult,
+  SyncReport,
+} from './types.js';
+
+export const DEFAULT_SETTINGS: AccountSettings = {
+  initialSyncDays: 90,
+  syncIntervalMinutes: 5,
+  maxBodyBytes: 2 * 1024 * 1024,
+  saveSentCopy: true,
+  syncFolders: 'all',
+};
+
+export const DEFAULT_AI_POLICY: AiPolicy = {
+  level: 'draft',
+  allowMove: true,
+  allowTrash: true,
+  allowPermanentDelete: false,
+};
+
+export function defaultDataDir(): string {
+  if (process.env['EMAILAPP_DATA_DIR']) return process.env['EMAILAPP_DATA_DIR'];
+  const base = process.platform === 'win32' ? (process.env['APPDATA'] ?? join(homedir(), 'AppData', 'Roaming')) : join(homedir(), '.local', 'share');
+  return join(base, 'emailApp');
+}
+
+export interface CoreOptions {
+  dataDir?: string;
+  /** Override where passwords are kept (Electron passes a safeStorage-backed store). */
+  secrets?: SecretStore;
+  /** Override network lookups used by server autodiscovery (tests). */
+  discover?: Partial<DiscoverDeps>;
+  log?: (msg: string, extra?: unknown) => void;
+}
+
+export interface CoreEvents {
+  change: [Change];
+}
+
+export type FlagChange = Partial<Pick<MessageFlags, 'seen' | 'flagged' | 'answered' | 'draft'>> & {
+  addKeywords?: string[];
+  removeKeywords?: string[];
+};
+
+/**
+ * The email engine. One instance per process; the CLI, the MCP server and the desktop UI all talk to
+ * this class only. Every mutation goes to the IMAP server first and the local cache follows, and
+ * every change lands in the change feed (`changesSince`) and is emitted as a `change` event.
+ */
+export class EmailCore extends EventEmitter<CoreEvents> {
+  readonly store: Store;
+  /** Audit log, approval queue, annotations and derived views (contacts, unanswered threads). */
+  readonly ai: AiStore;
+  readonly dataDir: string;
+  private secrets: SecretStore;
+  private sessions = new Map<string, AccountSession>();
+  private log: (msg: string, extra?: unknown) => void;
+  private discoverDeps: Partial<DiscoverDeps>;
+
+  constructor(opts: CoreOptions = {}) {
+    super();
+    this.dataDir = opts.dataDir ?? defaultDataDir();
+    const db = new Database(join(this.dataDir, 'mail.db'));
+    this.store = new Store(db);
+    this.ai = new AiStore(db);
+    this.secrets = opts.secrets ?? new FileSecretStore(this.dataDir);
+    this.log = opts.log ?? (() => undefined);
+    this.discoverDeps = opts.discover ?? {};
+  }
+
+  /** Look up IMAP/SMTP settings for an email address. Null when nothing was found. */
+  discover(email: string): Promise<DiscoveredConfig | null> {
+    return discoverAccount(email, { log: (m) => this.log(m), ...this.discoverDeps });
+  }
+
+  // --------------------------------------------------------------- accounts
+
+  listAccounts(): Account[] {
+    return this.store.listAccounts();
+  }
+
+  getAccount(id: string): Account {
+    const a = this.store.getAccount(id);
+    if (!a) throw new Error(`Unknown account "${id}"`);
+    return a;
+  }
+
+  private session(accountId: string): AccountSession {
+    let s = this.sessions.get(accountId);
+    if (!s) {
+      const account = this.getAccount(accountId);
+      s = new AccountSession(account, {
+        store: this.store,
+        getPassword: async () => {
+          const p = await this.secrets.get(secretKey(accountId, 'imap'));
+          if (!p) throw new Error(`No IMAP password stored for account ${accountId}`);
+          return p;
+        },
+        onChange: (c) => this.emit('change', c),
+        log: this.log,
+      });
+      this.sessions.set(accountId, s);
+    }
+    return s;
+  }
+
+  /**
+   * Create an account. Without imap/smtp the settings are discovered from the address. Credentials are
+   * verified against both servers before anything is saved; if the full address is rejected as user
+   * name, the local part is tried too.
+   */
+  async addAccount(input: NewAccountInput, opts: { skipVerify?: boolean } = {}): Promise<Account & { discoveredVia?: string }> {
+    const email = input.email.trim().toLowerCase();
+    let imap = input.imap;
+    let smtp = input.smtp;
+    let discoveredVia: string | undefined;
+    if (!imap || !smtp) {
+      const found = await this.discover(email);
+      if (!found) {
+        throw new Error(`Nastavení serverů pro ${email.split('@')[1]} se nepodařilo zjistit automaticky (autoconfig, DNS SRV, ISPDB ani běžné adresy). Zadejte servery ručně.`);
+      }
+      imap = imap ?? found.imap;
+      smtp = smtp ?? found.smtp;
+      discoveredVia = found.source;
+    }
+    const id = `acc_${randomBytes(4).toString('hex')}`;
+    const account: Account = {
+      id,
+      name: input.name || email,
+      email,
+      displayName: input.displayName ?? '',
+      imap,
+      smtp,
+      signature: input.signature ?? '',
+      syncEnabled: true,
+      settings: { ...DEFAULT_SETTINGS, ...input.settings },
+      aiPolicy: { ...DEFAULT_AI_POLICY, ...input.aiPolicy },
+      createdAt: new Date().toISOString(),
+    };
+    const smtpPassword = input.smtpPassword ?? input.imapPassword;
+    if (!opts.skipVerify) {
+      const where = discoveredVia ? ` (servery zjištěny přes ${discoveredVia}: ${imap.host}:${imap.port}, ${smtp.host}:${smtp.port})` : '';
+      const tryImap = async (user: string) => {
+        const probe = new AccountSession({ ...account, imap: { ...account.imap, user } }, {
+          store: this.store,
+          getPassword: async () => input.imapPassword,
+          onChange: () => undefined,
+        });
+        const r = await probe.test();
+        await probe.close();
+        return r;
+      };
+      let imapOk = await tryImap(account.imap.user);
+      const local = email.split('@')[0]!;
+      if (!imapOk.ok && account.imap.user === email) {
+        const retry = await tryImap(local);
+        if (retry.ok) {
+          imapOk = retry;
+          account.imap = { ...account.imap, user: local };
+          if (account.smtp.user === email) account.smtp = { ...account.smtp, user: local };
+        }
+      }
+      if (!imapOk.ok) throw new Error(`Přihlášení k IMAP selhalo: ${imapOk.error}${where}`);
+      const smtpOk = await smtpVerify(account, smtpPassword);
+      if (!smtpOk.ok) throw new Error(`Přihlášení k SMTP selhalo: ${smtpOk.error}${where}`);
+    }
+    await this.secrets.set(secretKey(id, 'imap'), input.imapPassword);
+    await this.secrets.set(secretKey(id, 'smtp'), smtpPassword);
+    this.store.saveAccount(account);
+    this.emit('change', this.store.recordChange('account.added', id, id, { email: account.email }));
+    return { ...account, discoveredVia };
+  }
+
+  async updateAccount(
+    id: string,
+    patch: Partial<Omit<Account, 'id' | 'createdAt' | 'settings' | 'aiPolicy'>> & {
+      settings?: Partial<AccountSettings>;
+      aiPolicy?: Partial<AiPolicy>;
+      imapPassword?: string;
+      smtpPassword?: string;
+    },
+  ): Promise<Account> {
+    const cur = this.getAccount(id);
+    const { imapPassword, smtpPassword, settings, aiPolicy, ...rest } = patch;
+    const next: Account = {
+      ...cur,
+      ...rest,
+      id,
+      createdAt: cur.createdAt,
+      settings: { ...cur.settings, ...settings },
+      aiPolicy: { ...cur.aiPolicy, ...aiPolicy },
+    };
+    if (imapPassword) await this.secrets.set(secretKey(id, 'imap'), imapPassword);
+    if (smtpPassword) await this.secrets.set(secretKey(id, 'smtp'), smtpPassword);
+    this.store.saveAccount(next);
+    // Connection settings may have changed: drop the live session, it is recreated on demand.
+    const s = this.sessions.get(id);
+    if (s) {
+      const wasWatching = s.connected;
+      await s.close();
+      this.sessions.delete(id);
+      if (wasWatching && next.syncEnabled) this.session(id).startWatching();
+    }
+    this.emit('change', this.store.recordChange('account.updated', id, id, {}));
+    return next;
+  }
+
+  async removeAccount(id: string): Promise<void> {
+    this.getAccount(id);
+    await this.sessions.get(id)?.close();
+    this.sessions.delete(id);
+    this.store.deleteAccount(id);
+    await this.secrets.delete(secretKey(id, 'imap'));
+    await this.secrets.delete(secretKey(id, 'smtp'));
+    this.emit('change', this.store.recordChange('account.removed', id, id, {}));
+  }
+
+  async testAccount(id: string): Promise<{ imap: { ok: boolean; error?: string }; smtp: { ok: boolean; error?: string } }> {
+    const imap = await this.session(id).test();
+    const pass = (await this.secrets.get(secretKey(id, 'smtp'))) ?? '';
+    const smtp = await smtpVerify(this.getAccount(id), pass);
+    return { imap: imap.ok ? { ok: true } : { ok: false, error: imap.error }, smtp };
+  }
+
+  accountStatus(id: string) {
+    const s = this.sessions.get(id);
+    return {
+      accountId: id,
+      connected: s?.connected ?? false,
+      lastSync: s?.lastSync ?? null,
+      lastError: s?.lastError ?? null,
+    };
+  }
+
+  // ------------------------------------------------------------------- sync
+
+  async sync(accountId?: string): Promise<SyncReport[]> {
+    const ids = accountId ? [accountId] : this.listAccounts().filter((a) => a.syncEnabled).map((a) => a.id);
+    const out: SyncReport[] = [];
+    for (const id of ids) out.push(await this.session(id).syncAll());
+    return out;
+  }
+
+  /** Start background sync (IDLE + interval) for all enabled accounts. */
+  startSync(): void {
+    for (const a of this.listAccounts()) if (a.syncEnabled) this.session(a.id).startWatching();
+  }
+
+  async close(): Promise<void> {
+    await Promise.all([...this.sessions.values()].map((s) => s.close()));
+    this.sessions.clear();
+    this.store.db.close();
+  }
+
+  // ---------------------------------------------------------------- reading
+
+  listFolders(accountId: string): Folder[] {
+    this.getAccount(accountId);
+    return this.store.listFolders(accountId);
+  }
+
+  search(q: SearchQuery): SearchResult {
+    return this.store.search(q);
+  }
+
+  /** Tags in use (hidden system keywords such as NonJunk left out), with message counts. */
+  listTags(accountId?: string) {
+    return this.store.listTags(accountId);
+  }
+
+  /** Full message; downloads the body on demand if the sync skipped it. */
+  async getMessage(id: number): Promise<MessageDetail> {
+    let d = this.store.getDetail(id);
+    if (!d) throw new Error(`Message ${id} not found`);
+    if (!d.bodyAvailable) {
+      await this.session(d.accountId).fetchBody(id);
+      d = this.store.getDetail(id)!;
+    }
+    return d;
+  }
+
+  async getThread(id: number | string): Promise<MessageDetail[]> {
+    const threadId = typeof id === 'number' ? this.store.getSummary(id)?.threadId : id;
+    if (!threadId) throw new Error(`Thread for ${id} not found`);
+    const { messages } = this.store.search({ threadId, order: 'oldest', limit: 500 });
+    return Promise.all(messages.map((m) => this.getMessage(m.id)));
+  }
+
+  async getAttachment(attachmentId: number): Promise<{ filename: string; contentType: string; content: Buffer }> {
+    const a = this.store.getAttachment(attachmentId);
+    if (!a) throw new Error(`Attachment ${attachmentId} not found`);
+    const loc = this.store.getLocation(a.messageId)!;
+    const content = await this.session(loc.accountId).downloadPart(a.messageId, a.partId);
+    return { filename: a.filename, contentType: a.contentType, content };
+  }
+
+  changesSince(cursor: number, opts?: { accountId?: string; limit?: number }) {
+    return this.store.changesSince(cursor, opts);
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  /** Split ids by account (a bulk action may span accounts). */
+  private byAccount(ids: number[]): Map<string, number[]> {
+    const m = new Map<string, number[]>();
+    for (const id of ids) {
+      const loc = this.store.getLocation(id);
+      if (!loc) throw new Error(`Message ${id} not found`);
+      m.set(loc.accountId, [...(m.get(loc.accountId) ?? []), id]);
+    }
+    return m;
+  }
+
+  async setFlags(ids: number[], change: FlagChange): Promise<void> {
+    const add = [
+      ...imapFlagNames(Object.fromEntries(Object.entries(change).filter(([, v]) => v === true))),
+      ...(change.addKeywords ?? []),
+    ];
+    const remove = [
+      ...imapFlagNames(
+        Object.fromEntries(
+          Object.entries(change)
+            .filter(([, v]) => v === false)
+            .map(([k]) => [k, true]),
+        ),
+      ),
+      ...(change.removeKeywords ?? []),
+    ];
+    for (const [acc, list] of this.byAccount(ids)) await this.session(acc).updateFlags(list, add, remove);
+  }
+
+  async move(ids: number[], folder: string): Promise<void> {
+    for (const [acc, list] of this.byAccount(ids)) await this.session(acc).move(list, folder);
+  }
+
+  private async moveToSpecial(ids: number[], use: 'trash' | 'archive' | 'junk'): Promise<void> {
+    for (const [acc, list] of this.byAccount(ids)) {
+      const f = this.store.getFolder(acc, use);
+      if (!f) throw new Error(`Account ${acc} has no ${use} folder`);
+      await this.session(acc).move(list, f.path);
+    }
+  }
+
+  trash(ids: number[]) {
+    return this.moveToSpecial(ids, 'trash');
+  }
+
+  archive(ids: number[]) {
+    return this.moveToSpecial(ids, 'archive');
+  }
+
+  markJunk(ids: number[]) {
+    return this.moveToSpecial(ids, 'junk');
+  }
+
+  async deletePermanently(ids: number[]): Promise<void> {
+    for (const [acc, list] of this.byAccount(ids)) await this.session(acc).expunge(list);
+  }
+
+  createFolder(accountId: string, path: string) {
+    return this.session(accountId).createFolder(path);
+  }
+
+  renameFolder(accountId: string, path: string, newPath: string) {
+    return this.session(accountId).renameFolder(path, newPath);
+  }
+
+  deleteFolder(accountId: string, path: string) {
+    return this.session(accountId).deleteFolder(path);
+  }
+
+  // ---------------------------------------------------------------- sending
+
+  private async original(input: Pick<SendInput, 'replyToMessageId'>): Promise<MessageDetail | undefined> {
+    return input.replyToMessageId ? this.getMessage(input.replyToMessageId) : undefined;
+  }
+
+  async send(input: SendInput): Promise<SendResult> {
+    const account = this.getAccount(input.accountId);
+    if (!input.to.length && !input.cc?.length && !input.bcc?.length) throw new Error('No recipients');
+    const original = await this.original(input);
+    const built = await buildRaw(account, input, original);
+    const pass = await this.secrets.get(secretKey(account.id, 'smtp'));
+    if (!pass) throw new Error(`No SMTP password stored for account ${account.id}`);
+    const r = await smtpSend(account, pass, built.wire, built.envelope);
+
+    let savedToSent = false;
+    if (account.settings.saveSentCopy) {
+      const sent = this.store.getFolder(account.id, 'sent');
+      if (sent) {
+        try {
+          await this.session(account.id).append(sent.path, built.raw, ['\\Seen']);
+          savedToSent = true;
+        } catch (e) {
+          this.log('saving Sent copy failed', (e as Error).message);
+        }
+      }
+    }
+    if (original) await this.setFlags([original.id], { answered: true }).catch(() => undefined);
+    this.emit(
+      'change',
+      this.store.recordChange('message.sent', account.id, built.messageId, { subject: input.subject, to: built.envelope.to }),
+    );
+    return { messageId: built.messageId, accepted: r.accepted, rejected: r.rejected, savedToSent };
+  }
+
+  /** Save a draft into the account's Drafts folder on the server. */
+  async saveDraft(input: SendInput): Promise<{ messageId: string; folder: string }> {
+    const account = this.getAccount(input.accountId);
+    const drafts = this.store.getFolder(account.id, 'drafts');
+    if (!drafts) throw new Error(`Account ${account.id} has no Drafts folder`);
+    const built = await buildRaw(account, input, await this.original(input));
+    await this.session(account.id).append(drafts.path, built.raw, ['\\Draft', '\\Seen']);
+    return { messageId: built.messageId, folder: drafts.path };
+  }
+
+  // ------------------------------------------------------- reply / forward
+
+  private isMe(accountId: string, address: string): boolean {
+    return this.getAccount(accountId).email === address.toLowerCase();
+  }
+
+  /**
+   * Prefill a reply: recipients (Reply-To aware, reply-all minus yourself), "Re:" subject and an
+   * optional quote of the original. Returns a SendInput the caller can adjust and send or save.
+   */
+  async replyInput(
+    messageId: number,
+    opts: { replyAll?: boolean; text?: string; html?: string; quote?: boolean } = {},
+  ): Promise<SendInput> {
+    const o = await this.getMessage(messageId);
+    const fromMe = !!o.from && this.isMe(o.accountId, o.from.address);
+    const primary = fromMe ? o.to : o.replyTo.length ? o.replyTo : o.from ? [o.from] : [];
+    const seen = new Set(primary.map((a) => a.address));
+    const cc = opts.replyAll
+      ? [...(fromMe ? [] : o.to), ...o.cc].filter((a) => {
+          if (seen.has(a.address) || this.isMe(o.accountId, a.address)) return false;
+          seen.add(a.address);
+          return true;
+        })
+      : [];
+    const subject = /^(re|odp|aw|sv):/i.test(o.subject) ? o.subject : `Re: ${o.subject}`;
+    let text = opts.text ?? '';
+    if (opts.quote !== false) {
+      const who = o.from ? (o.from.name ? `${o.from.name} <${o.from.address}>` : o.from.address) : '';
+      const quoted = stripQuoted(o.text)
+        .split('\n')
+        .map((l) => `> ${l}`)
+        .join('\n');
+      text = `${text}\n\nDne ${new Date(o.date).toLocaleString('cs-CZ')} ${who} napsal(a):\n${quoted}`;
+    }
+    return { accountId: o.accountId, to: primary, cc, subject, text, html: opts.html, replyToMessageId: o.id };
+  }
+
+  /** Prefill a forward, including the original attachments (downloaded from the server). */
+  async forwardInput(
+    messageId: number,
+    to: SendInput['to'],
+    opts: { text?: string; includeAttachments?: boolean; accountId?: string } = {},
+  ): Promise<SendInput> {
+    const o = await this.getMessage(messageId);
+    const subject = /^(fwd?|pd|tr):/i.test(o.subject) ? o.subject : `Fwd: ${o.subject}`;
+    const header = [
+      '---------- Přeposlaná zpráva ----------',
+      `Od: ${o.from ? `${o.from.name} <${o.from.address}>` : ''}`,
+      `Datum: ${new Date(o.date).toLocaleString('cs-CZ')}`,
+      `Předmět: ${o.subject}`,
+      `Komu: ${o.to.map((a) => a.address).join(', ')}`,
+    ].join('\n');
+    const attachments: NonNullable<SendInput['attachments']> = [];
+    if (opts.includeAttachments !== false) {
+      for (const a of o.attachments.filter((x) => !x.inline)) {
+        const file = await this.getAttachment(a.id);
+        attachments.push({ filename: file.filename, contentType: file.contentType, content: file.content.toString('base64'), encoding: 'base64' });
+      }
+    }
+    return {
+      accountId: opts.accountId ?? o.accountId,
+      to,
+      subject,
+      text: `${opts.text ?? ''}\n\n${header}\n\n${o.text}`,
+      attachments,
+    };
+  }
+}
+

@@ -1,0 +1,83 @@
+{
+  "name": "mcp-mail-client",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "mcp-mail-client": "dist/cli/index.js",
+    "emailapp": "dist/cli/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p . && tsc -p tsconfig.renderer.json && vite build",
+    "build:core": "tsc -p .",
+    "typecheck": "tsc -p . --noEmit && tsc -p tsconfig.renderer.json",
+    "desktop": "npm run build && electron .",
+    "dev": "node scripts/dev.mjs",
+    "cli": "node dist/cli/index.js",
+    "test": "npm run build:core && node --test --test-concurrency=3 dist/test/e2e.test.js dist/test/mcp.test.js dist/test/discover.test.js",
+    "dist:win": "npm run build && electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.0",
+    "nodemailer": "^10.6.1",
+    "unpdf": "^2.2.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/mailparser": "^3.9.0",
+    "@types/node": "^26.6.11",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/smtp-server": "^3.5.13",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "hoodiecrow-imap": "^3.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "smtp-server": "^3.21.7",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  },
+  "main": "dist/desktop/main.js",
+  "description": "Desktopový e-mailový klient pro vás i vaši AI: IMAP/SMTP, fulltext, push pošty a vestavěný MCP server.",
+  "license": "GPL-3.0-or-later",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "build": {
+    "appId": "app.mcpmailclient.desktop",
+    "productName": "MCP Mail Client",
+    "asar": false,
+    "files": [
+      "dist/**/*",
+      "!dist/test/**",
+      "!dist/**/*.map",
+      "!dist/**/*.d.ts",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "MCP-Mail-Client-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "MCP Mail Client"
+    }
+  }
+}

@@ -1,0 +1,129 @@
+import { app, BrowserWindow, ipcMain, Notification, shell, nativeTheme, Menu } from 'electron';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { EmailCore } from '../core/core.js';
+import { defaultDataDir } from '../core/core.js';
+import { startHttpServer, findRunningDaemon, DEFAULT_PORT } from '../mcp/transport.js';
+import { SafeStorageSecretStore } from './secrets.js';
+import { createApi } from './api.js';
+import type { Change } from '../core/types.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const DEV_URL = process.env['EMAILAPP_DEV_URL'];
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let win: BrowserWindow | null = null;
+let core: EmailCore;
+let mcp: { url: string | null; error: string | null; close?: () => Promise<void> } = { url: null, error: null };
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    minWidth: 960,
+    minHeight: 600,
+    title: 'MCP Mail Client',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#16181d' : '#f6f7f9',
+    webPreferences: {
+      preload: join(here, 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  // Links (also from inside email iframes) open in the system browser, never in the app.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (DEV_URL && url.startsWith(DEV_URL)) return;
+    e.preventDefault();
+    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url);
+  });
+  if (DEV_URL) void win.loadURL(DEV_URL);
+  else void win.loadFile(join(here, '..', 'renderer', 'index.html'));
+  win.on('closed', () => (win = null));
+}
+
+/** Desktop notifications for new inbox mail (batched) and for sends waiting for approval. */
+function notifier() {
+  let pending: string[] = [];
+  let timer: NodeJS.Timeout | null = null;
+  return (c: Change) => {
+    if (c.kind === 'message.sent' && c.data['pendingApproval']) {
+      new Notification({ title: 'AI chce odeslat e-mail', body: `${c.data['subject'] ?? ''} – čeká na schválení` }).show();
+      return;
+    }
+    if (c.kind !== 'message.added' || c.data['folder'] !== 'INBOX') return;
+    pending.push(String(c.data['subject'] ?? ''));
+    if (timer) return;
+    timer = setTimeout(() => {
+      const n = pending.length;
+      if (!win?.isFocused()) {
+        new Notification({ title: n === 1 ? 'Nový e-mail' : `${n} nových e-mailů`, body: pending.slice(0, 3).join('\n') }).show();
+      }
+      pending = [];
+      timer = null;
+    }, 1500);
+  };
+}
+
+async function start() {
+  const dataDir = defaultDataDir();
+  core = new EmailCore({ dataDir, secrets: new SafeStorageSecretStore(dataDir), log: (m, e) => console.log(m, e ?? '') });
+
+  // The desktop app is the MCP daemon: `emailapp mcp` (stdio) relays to it.
+  const other = await findRunningDaemon(dataDir);
+  if (other && other.pid !== process.pid) {
+    mcp = { url: other.url, error: `MCP endpoint is served by another MCP Mail Client process (pid ${other.pid}); stop it so the app can own the connections.` };
+  } else {
+    try {
+      const h = await startHttpServer(core, { port: Number(process.env['EMAILAPP_MCP_PORT'] ?? DEFAULT_PORT) });
+      mcp = { url: h.info.url, error: null, close: h.close };
+    } catch (e) {
+      mcp = { url: null, error: (e as Error).message };
+    }
+  }
+
+  // Installed copies have no `node` on PATH: the app's exe runs the CLI itself in Node mode.
+  const node = app.isPackaged ? { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } } : { command: 'node' };
+  const api = createApi(core, { mcp: () => mcp, cliPath: join(here, '..', 'cli', 'index.js'), node });
+  for (const [name, fn] of Object.entries(api)) {
+    ipcMain.handle(`api:${name}`, async (_e, ...args: unknown[]) => {
+      try {
+        return { ok: true, value: await (fn as (...a: unknown[]) => unknown)(...args) };
+      } catch (err) {
+        return { ok: false, error: (err as Error).message };
+      }
+    });
+  }
+  const notify = notifier();
+  core.on('change', (c) => {
+    win?.webContents.send('core:change', c);
+    notify(c);
+  });
+
+  Menu.setApplicationMenu(null);
+  createWindow();
+  core.startSync();
+}
+
+app.whenReady().then(start);
+app.on('second-instance', () => {
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+});
+app.on('window-all-closed', () => app.quit());
+app.on('before-quit', async (e) => {
+  if (!core) return;
+  e.preventDefault();
+  const c = core;
+  core = undefined as unknown as EmailCore;
+  await mcp.close?.().catch(() => undefined);
+  await c.close().catch(() => undefined);
+  app.exit(0);
+});

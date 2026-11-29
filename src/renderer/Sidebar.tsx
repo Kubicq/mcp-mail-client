@@ -1,0 +1,151 @@
+import type { AccountView, FolderView } from './api.js';
+import type { View } from './App.js';
+import { FOLDER_ICON, FOLDER_LABEL } from './util.js';
+import { useEffect, useState } from 'react';
+import { isDark, onThemeChange, setTheme } from './theme.js';
+import { tagStyle } from './Tag.js';
+
+/** One-click light/dark switch; "system" stays available in Settings. */
+function ThemeToggle() {
+  const [dark, setDark] = useState(isDark());
+  useEffect(() => onThemeChange(() => setDark(isDark())), []);
+  return (
+    <button className="icon" onClick={() => setTheme(dark ? 'light' : 'dark')} title={dark ? 'Světlý režim' : 'Tmavý režim'} aria-label={dark ? 'Přepnout na světlý režim' : 'Přepnout na tmavý režim'}>
+      {dark ? '☀' : '☾'}
+    </button>
+  );
+}
+
+export interface Mailbox {
+  accountId?: string;
+  /** folder path or special-use name; ignored when `tag` is set */
+  folder: string;
+  /** show mail with this tag from every folder and account */
+  tag?: string;
+}
+
+export interface TagInfo {
+  name: string;
+  count: number;
+  unread: number;
+}
+
+const ORDER = ['inbox', 'drafts', 'sent', 'archive', 'junk', 'trash'];
+
+export function Sidebar(p: {
+  accounts: AccountView[];
+  folders: Record<string, FolderView[]>;
+  tags: TagInfo[];
+  mailbox: Mailbox;
+  view: View;
+  pendingApprovals: number;
+  syncing: boolean;
+  onMailbox: (m: Mailbox) => void;
+  onView: (v: View) => void;
+  onCompose: () => void;
+  onSync: () => void;
+}) {
+  const isMail = p.view.kind === 'mail' && !p.mailbox.tag;
+  const unifiedUnread = (use: string) =>
+    Object.values(p.folders)
+      .flat()
+      .filter((f) => f.specialUse === use)
+      .reduce((s, f) => s + f.unread, 0);
+
+  const item = (label: string, icon: string, active: boolean, onClick: () => void, badge?: number, title?: string) => (
+    <button className={`nav-item ${active ? 'active' : ''}`} onClick={onClick} title={title ?? label}>
+      <span className="nav-icon" aria-hidden>
+        {icon}
+      </span>
+      <span className="nav-label">{label}</span>
+      {!!badge && <span className="badge">{badge}</span>}
+    </button>
+  );
+
+  return (
+    <nav className="sidebar">
+      <div className="sidebar-top">
+        <button className="primary compose-btn" onClick={p.onCompose} title="Nová zpráva (c)">
+          ✎ Napsat
+        </button>
+        <button className={`icon ${p.syncing ? 'spin' : ''}`} onClick={p.onSync} title="Synchronizovat">
+          ⟳
+        </button>
+        <ThemeToggle />
+      </div>
+
+      <div className="nav-scroll">
+        {p.accounts.length > 1 && (
+          <section>
+            <h3>Všechny účty</h3>
+            {['inbox', 'drafts', 'sent', 'archive'].map((use) =>
+              item(
+                FOLDER_LABEL[use]!,
+                FOLDER_ICON[use]!,
+                isMail && !p.mailbox.accountId && p.mailbox.folder === use,
+                () => p.onMailbox({ folder: use }),
+                use === 'inbox' ? unifiedUnread('inbox') : undefined,
+              ),
+            )}
+          </section>
+        )}
+
+        {p.accounts.map((a) => {
+          const fs = p.folders[a.id] ?? [];
+          const special = ORDER.map((u) => fs.find((f) => f.specialUse === u)).filter((f): f is FolderView => !!f);
+          const other = fs.filter((f) => !f.specialUse || !ORDER.includes(f.specialUse));
+          return (
+            <section key={a.id}>
+              <h3 title={a.email}>
+                <span className="acc-name">{a.name}</span>
+                <span className={`ai-chip level-${a.aiPolicy.level}`} title={`Oprávnění AI: ${a.aiPolicy.level}`}>
+                  AI
+                </span>
+              </h3>
+              {special.map((f) =>
+                item(
+                  FOLDER_LABEL[f.specialUse!] ?? f.name,
+                  FOLDER_ICON[f.specialUse!] ?? '▸',
+                  isMail && p.mailbox.accountId === a.id && (p.mailbox.folder === f.path || p.mailbox.folder === f.specialUse),
+                  () => p.onMailbox({ accountId: a.id, folder: f.path }),
+                  f.specialUse === 'inbox' || f.specialUse === 'junk' ? f.unread : f.specialUse === 'drafts' ? f.total : undefined,
+                ),
+              )}
+              {other.map((f) => (
+                <div key={f.path} style={{ paddingLeft: `${Math.max(0, f.path.split(f.delimiter).length - 1) * 12}px` }}>
+                  {item(f.name, '▸', isMail && p.mailbox.accountId === a.id && p.mailbox.folder === f.path, () => p.onMailbox({ accountId: a.id, folder: f.path }), f.unread, f.path)}
+                </div>
+              ))}
+            </section>
+          );
+        })}
+
+        {p.tags.length > 0 && (
+          <section className="tag-nav">
+            <h3>Štítky</h3>
+            {p.tags.map((t) => (
+              <button
+                key={t.name}
+                className={`nav-item ${p.view.kind === 'mail' && p.mailbox.tag === t.name ? 'active' : ''}`}
+                onClick={() => p.onMailbox({ folder: '', tag: t.name })}
+                title={`${t.name}: ${t.count} zpráv`}
+              >
+                <span className="nav-icon" aria-hidden>
+                  <span className="tag-dot" style={tagStyle(t.name)} />
+                </span>
+                <span className="nav-label">{t.name}</span>
+                {t.unread > 0 && <span className="badge">{t.unread}</span>}
+              </button>
+            ))}
+          </section>
+        )}
+      </div>
+
+      <div className="sidebar-bottom">
+        {item('Ke schválení', '✋', p.view.kind === 'approvals', () => p.onView({ kind: 'approvals' }), p.pendingApprovals, 'E-maily, které chce AI odeslat')}
+        {item('Aktivita AI', '◎', p.view.kind === 'activity', () => p.onView({ kind: 'activity' }))}
+        {item('Nastavení', '⚙', p.view.kind === 'settings', () => p.onView({ kind: 'settings' }))}
+      </div>
+    </nav>
+  );
+}

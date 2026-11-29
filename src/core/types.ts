@@ -1,0 +1,213 @@
+/** Shared domain types for the email core. Used by the CLI, the MCP server and the UI. */
+
+export interface Address {
+  name: string;
+  address: string;
+}
+
+export interface ServerConfig {
+  host: string;
+  port: number;
+  /** true = implicit TLS (993/465), false = plain/STARTTLS (143/587). */
+  secure: boolean;
+  user: string;
+}
+
+/** How much the AI (via MCP) may do on an account. Ordered from least to most permissive. */
+export type AiPermissionLevel = 'read' | 'draft' | 'send_with_approval' | 'send';
+
+export interface AiPolicy {
+  level: AiPermissionLevel;
+  /** May the AI move messages between folders (incl. archive). */
+  allowMove: boolean;
+  /** May the AI move messages to Trash. */
+  allowTrash: boolean;
+  /** May the AI permanently expunge messages. Off by default. */
+  allowPermanentDelete: boolean;
+}
+
+export interface AccountSettings {
+  /** On first sync of a folder, only download messages newer than this many days. 0 = all. */
+  initialSyncDays: number;
+  /** Periodic full sync interval (IDLE handles INBOX in real time). */
+  syncIntervalMinutes: number;
+  /** Bodies of messages larger than this are fetched lazily on first open. */
+  maxBodyBytes: number;
+  /** Append sent messages to the Sent folder (most non-Gmail servers need this). */
+  saveSentCopy: boolean;
+  /** Which folders to sync. */
+  syncFolders: 'all' | 'subscribed' | string[];
+}
+
+export interface Account {
+  id: string;
+  name: string;
+  email: string;
+  displayName: string;
+  imap: ServerConfig;
+  smtp: ServerConfig;
+  signature: string;
+  syncEnabled: boolean;
+  settings: AccountSettings;
+  aiPolicy: AiPolicy;
+  createdAt: string;
+}
+
+export interface NewAccountInput {
+  name?: string;
+  email: string;
+  displayName?: string;
+  /** Omit both to discover them from the email address (autoconfig, DNS SRV, ISPDB, probing). */
+  imap?: ServerConfig;
+  smtp?: ServerConfig;
+  imapPassword: string;
+  /** Defaults to imapPassword. */
+  smtpPassword?: string;
+  signature?: string;
+  settings?: Partial<AccountSettings>;
+  aiPolicy?: Partial<AiPolicy>;
+}
+
+export type SpecialUse = 'inbox' | 'sent' | 'drafts' | 'trash' | 'junk' | 'archive' | 'all' | 'flagged';
+
+export interface Folder {
+  id: number;
+  accountId: string;
+  path: string;
+  name: string;
+  delimiter: string;
+  specialUse: SpecialUse | null;
+  subscribed: boolean;
+  total: number;
+  unread: number;
+  lastSync: string | null;
+}
+
+export interface MessageFlags {
+  seen: boolean;
+  flagged: boolean;
+  answered: boolean;
+  draft: boolean;
+  /** Custom IMAP keywords (tags), e.g. "$Label1", "work". */
+  keywords: string[];
+}
+
+export interface MessageSummary {
+  id: number;
+  accountId: string;
+  folder: string;
+  folderSpecialUse: SpecialUse | null;
+  uid: number;
+  messageId: string | null;
+  threadId: string;
+  subject: string;
+  from: Address | null;
+  to: Address[];
+  cc: Address[];
+  date: string;
+  flags: MessageFlags;
+  hasAttachments: boolean;
+  snippet: string;
+  size: number;
+}
+
+export interface AttachmentInfo {
+  id: number;
+  filename: string;
+  contentType: string;
+  size: number;
+  partId: string;
+  inline: boolean;
+  contentId: string | null;
+}
+
+export interface MessageDetail extends MessageSummary {
+  bcc: Address[];
+  replyTo: Address[];
+  inReplyTo: string | null;
+  references: string[];
+  text: string;
+  html: string | null;
+  attachments: AttachmentInfo[];
+  bodyAvailable: boolean;
+}
+
+export interface SearchQuery {
+  accountId?: string;
+  /** Folder path or special-use name ("inbox", "sent", ...). */
+  folder?: string;
+  /** Full-text query over subject, addresses and body (diacritics-insensitive). */
+  text?: string;
+  from?: string;
+  to?: string;
+  subject?: string;
+  /** ISO date/time, inclusive. */
+  since?: string;
+  /** ISO date/time, exclusive. */
+  before?: string;
+  unread?: boolean;
+  flagged?: boolean;
+  hasAttachment?: boolean;
+  keyword?: string;
+  threadId?: string;
+  limit?: number;
+  offset?: number;
+  order?: 'newest' | 'oldest';
+}
+
+export interface SearchResult {
+  total: number;
+  messages: MessageSummary[];
+}
+
+export type ChangeKind =
+  | 'message.added'
+  | 'message.updated'
+  | 'message.removed'
+  | 'folder.added'
+  | 'folder.removed'
+  | 'account.added'
+  | 'account.updated'
+  | 'account.removed'
+  | 'message.sent';
+
+export interface Change {
+  seq: number;
+  ts: string;
+  accountId: string | null;
+  kind: ChangeKind;
+  entityId: string;
+  data: Record<string, unknown>;
+}
+
+export interface SendInput {
+  accountId: string;
+  to: (string | Address)[];
+  cc?: (string | Address)[];
+  bcc?: (string | Address)[];
+  subject: string;
+  text?: string;
+  html?: string;
+  /** Local message id this is a reply to; fills In-Reply-To/References and marks the original \Answered. */
+  replyToMessageId?: number;
+  attachments?: { filename: string; path?: string; content?: string | Buffer; contentType?: string; encoding?: 'base64' }[];
+  /** Append the account signature to the text body. Default true. */
+  includeSignature?: boolean;
+}
+
+export interface SendResult {
+  messageId: string;
+  accepted: string[];
+  rejected: string[];
+  savedToSent: boolean;
+}
+
+export interface SyncReport {
+  accountId: string;
+  folders: number;
+  added: number;
+  updated: number;
+  removed: number;
+  errors: string[];
+  durationMs: number;
+}

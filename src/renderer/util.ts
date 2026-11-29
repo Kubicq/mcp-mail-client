@@ -1,0 +1,72 @@
+import type { Address } from './api.js';
+
+export function fmtDate(iso: string, long = false): string {
+  const d = new Date(iso);
+  const now = new Date();
+  if (long) return d.toLocaleString('cs-CZ', { dateStyle: 'medium', timeStyle: 'short' });
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return 'včera';
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' });
+  return d.toLocaleDateString('cs-CZ');
+}
+
+export const who = (a: Address | null | undefined) => (a ? a.name || a.address : '');
+export const full = (a: Address | string) => (typeof a === 'string' ? a : a.name ? `${a.name} <${a.address}>` : a.address);
+
+export function fmtSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} kB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** "a@b.cz, Jana <j@x.cz>" → Address list */
+export function parseAddresses(s: string): Address[] {
+  return s
+    .split(/[,;]\s*/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((x) => {
+      const m = x.match(/^(.*)<([^>]+)>$/);
+      return m ? { name: m[1]!.trim().replace(/^"|"$/g, ''), address: m[2]!.trim() } : { name: '', address: x };
+    });
+}
+
+export const joinAddresses = (l: (Address | string)[] | undefined) => (l ?? []).map(full).join(', ');
+
+export function initials(s: string): string {
+  const p = s.replace(/<.*>/, '').trim().split(/\s+/);
+  return ((p[0]?.[0] ?? '') + (p[1]?.[0] ?? '')).toUpperCase() || '?';
+}
+
+/** Stable pastel color per sender. */
+export function hue(s: string): number {
+  let h = 0;
+  for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+
+export const FOLDER_LABEL: Record<string, string> = {
+  inbox: 'Doručené',
+  sent: 'Odeslané',
+  drafts: 'Koncepty',
+  trash: 'Koš',
+  junk: 'Spam',
+  archive: 'Archiv',
+  all: 'Všechny',
+  flagged: 'S hvězdičkou',
+};
+
+export const FOLDER_ICON: Record<string, string> = {
+  inbox: '📥',
+  sent: '📤',
+  drafts: '📝',
+  trash: '🗑',
+  junk: '⚠',
+  archive: '🗄',
+  all: '✉',
+  flagged: '★',
+};
+
+export const PRIORITY_LABEL: Record<string, string> = { urgent: 'Naléhavé', high: 'Vysoká', normal: 'Normální', low: 'Nízká' };

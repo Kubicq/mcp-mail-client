@@ -1,0 +1,304 @@
+import { useEffect, useMemo, useState } from 'react';
+import { api, type AccountView, type FolderView, type MessageSummary, type MessageView } from './api.js';
+import { FOLDER_LABEL, PRIORITY_LABEL, fmtDate, fmtSize, full, hue, initials, who } from './util.js';
+import { Tag, visibleTags } from './Tag.js';
+
+type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
+
+interface Actions {
+  move: (dest: string, label: string) => Promise<void>;
+  flag: (change: { seen?: boolean; flagged?: boolean }, label?: string) => unknown;
+  deleteForever: () => Promise<void>;
+  reply: (all: boolean) => unknown;
+  forward: () => unknown;
+}
+
+/**
+ * Email HTML in a sandboxed iframe: no scripts, no same-origin, remote content blocked by CSP until the
+ * user allows it, links open in the system browser (window open handler in main).
+ */
+function HtmlBody({ html, allowRemote }: { html: string; allowRemote: boolean }) {
+  const dark = window.matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset['theme'] !== 'light';
+  const srcdoc = useMemo(() => {
+    const csp = `default-src 'none'; style-src 'unsafe-inline'${allowRemote ? ' https: http:' : ''}; img-src data:${allowRemote ? ' https: http:' : ''}; font-src data:${allowRemote ? ' https:' : ''}`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank">
+<style>html,body{margin:0;padding:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1d2027;background:#fff;overflow-wrap:anywhere}
+body{padding:4px 2px}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}blockquote{margin:0 0 0 .5em;padding-left:.8em;border-left:3px solid #ccd}</style>
+</head><body>${html}</body></html>`;
+  }, [html, allowRemote]);
+
+  // Sandboxed without allow-same-origin, so its content height cannot be read: the frame gets a fixed
+  // viewport-based height (CSS .mail-frame) and scrolls on its own.
+  return (
+    <iframe
+      className={`mail-frame ${dark ? 'dim' : ''}`}
+      sandbox="allow-popups allow-popups-to-escape-sandbox"
+      referrerPolicy="no-referrer"
+      srcDoc={srcdoc}
+      title="Obsah zprávy"
+    />
+  );
+}
+
+/** Plain text with clickable links and dimmed quotes. */
+function TextBody({ text }: { text: string }) {
+  const parts = text.split('\n').map((line, i) => {
+    const quoted = /^\s*>/.test(line);
+    const segs = line.split(/(https?:\/\/[^\s<>"]+)/g).map((s, j) =>
+      /^https?:\/\//.test(s) ? (
+        <a key={j} href={s} onClick={(e) => (e.preventDefault(), void api.openExternal(s))}>
+          {s}
+        </a>
+      ) : (
+        s
+      ),
+    );
+    return (
+      <div key={i} className={quoted ? 'quote' : undefined}>
+        {segs.length ? segs : ' '}
+      </div>
+    );
+  });
+  return <div className="text-body">{parts}</div>;
+}
+
+function AnnotationCard({ m, guard, onSaved }: { m: MessageView; guard: Guard; onSaved: () => void }) {
+  const a = m.annotations.thread ?? m.annotations.message;
+  const [edit, setEdit] = useState(false);
+  const [form, setForm] = useState({ summary: a?.summary ?? '', priority: a?.priority ?? '', todo: a?.todo ?? '', notes: a?.notes ?? '', remindAt: a?.remindAt?.slice(0, 16) ?? '' });
+  if (!a && !edit)
+    return (
+      <button className="link add-note" onClick={() => setEdit(true)}>
+        + Poznámka k vláknu
+      </button>
+    );
+  if (!edit && a)
+    return (
+      <div className={`note-card prio-${a.priority ?? 'none'}`}>
+        <div className="note-head">
+          <span>
+            {a.updatedBy && a.updatedBy !== 'desktop' ? `Poznámka AI (${a.updatedBy})` : 'Poznámka'}
+            {a.priority && <span className="pill">{PRIORITY_LABEL[a.priority]}</span>}
+            {a.remindAt && <span className="pill">⏰ {fmtDate(a.remindAt, true)}</span>}
+          </span>
+          <button className="link" onClick={() => setEdit(true)}>
+            Upravit
+          </button>
+        </div>
+        {a.summary && <p>{a.summary}</p>}
+        {a.todo && <p className="todo">☐ {a.todo}</p>}
+        {a.notes && <p className="muted">{a.notes}</p>}
+        {a.labels.length > 0 && <p>{a.labels.map((l) => <span key={l} className="tag">{l}</span>)}</p>}
+      </div>
+    );
+  const save = async () => {
+    await guard(
+      api.annotate(m.id, 'thread', {
+        summary: form.summary || null,
+        priority: (form.priority || null) as never,
+        todo: form.todo || null,
+        notes: form.notes || null,
+        remindAt: form.remindAt ? new Date(form.remindAt).toISOString() : null,
+      }),
+    );
+    setEdit(false);
+    onSaved();
+  };
+  return (
+    <div className="note-card editing">
+      <input placeholder="Shrnutí" value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} />
+      <div className="row2">
+        <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
+          <option value="">Priorita –</option>
+          {Object.entries(PRIORITY_LABEL).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+        <input type="datetime-local" value={form.remindAt} onChange={(e) => setForm({ ...form, remindAt: e.target.value })} title="Připomenout" />
+      </div>
+      <input placeholder="Úkol" value={form.todo} onChange={(e) => setForm({ ...form, todo: e.target.value })} />
+      <textarea placeholder="Poznámky" rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+      <div className="row2 end">
+        <button className="link" onClick={() => setEdit(false)}>
+          Zrušit
+        </button>
+        <button className="primary" onClick={save}>
+          Uložit
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function Reader(p: { messageId: number | null; selectedCount: number; accounts: AccountView[]; folders: Record<string, FolderView[]>; actions: Actions; guard: Guard; onTag: (tag: string) => void }) {
+  const [m, setM] = useState<MessageView | null>(null);
+  const [thread, setThread] = useState<MessageSummary[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [allowRemote, setAllowRemote] = useState(false);
+  const [showHtml, setShowHtml] = useState(true);
+  const [rev, setRev] = useState(0);
+
+  useEffect(() => {
+    if (!p.messageId) return;
+    let alive = true;
+    setError(null);
+    api
+      .message(p.messageId)
+      .then(async (msg) => {
+        if (!alive) return;
+        setM(msg);
+        setThread(await api.thread(msg.id));
+        if (!msg.flags.seen) void api.setFlags([msg.id], { seen: true });
+      })
+      .catch((e: Error) => alive && setError(e.message));
+    return () => {
+      alive = false;
+    };
+  }, [p.messageId, rev]);
+
+  if (p.selectedCount > 1) return <section className="reader empty">Vybráno {p.selectedCount} zpráv</section>;
+  if (!p.messageId) return <section className="reader empty">Vyberte zprávu</section>;
+  if (error) return <section className="reader empty error">{error}</section>;
+  if (!m) return <section className="reader empty">Načítám…</section>;
+
+  const folders = p.folders[m.accountId] ?? [];
+  const account = p.accounts.find((a) => a.id === m.accountId);
+  const hasRemote = !!m.html && /<img[^>]+src=["']?https?:/i.test(m.html);
+  const others = thread.filter((t) => t.id !== m.id);
+
+  return (
+    <section className="reader">
+      <div className="toolbar">
+        <button onClick={() => p.actions.reply(false)} title="Odpovědět (r)">
+          ↩ Odpovědět
+        </button>
+        <button onClick={() => p.actions.reply(true)} title="Odpovědět všem (a)">
+          ⤶ Všem
+        </button>
+        <button onClick={() => p.actions.forward()} title="Přeposlat (f)">
+          ↪ Přeposlat
+        </button>
+        <span className="sep" />
+        <button onClick={() => p.actions.move('archive', 'Archivováno')} title="Archivovat (e)">
+          🗄
+        </button>
+        <button onClick={() => p.actions.move('trash', 'Přesunuto do koše')} title="Koš (#)">
+          🗑
+        </button>
+        <button onClick={() => p.actions.move('junk', 'Označeno jako spam')} title="Spam (!)">
+          ⚠
+        </button>
+        <button onClick={async () => (await p.actions.flag({ flagged: !m.flags.flagged }), setRev((r) => r + 1))} title="Hvězdička (s)" className={m.flags.flagged ? 'on' : ''}>
+          ★
+        </button>
+        <button onClick={() => p.actions.flag({ seen: false }, 'Označeno jako nepřečtené')} title="Nepřečtené (u)">
+          ●
+        </button>
+        <select
+          className="move-select"
+          value=""
+          onChange={(e) => e.target.value && p.actions.move(e.target.value, `Přesunuto do ${e.target.selectedOptions[0]?.text}`)}
+          title="Přesunout do složky"
+        >
+          <option value="">Přesunout…</option>
+          {folders
+            .filter((f) => f.path !== m.folder)
+            .map((f) => (
+              <option key={f.path} value={f.path}>
+                {FOLDER_LABEL[f.specialUse ?? ''] ?? f.path}
+              </option>
+            ))}
+        </select>
+        {m.folderSpecialUse === 'trash' && (
+          <button className="danger" onClick={() => p.actions.deleteForever()}>
+            Smazat trvale
+          </button>
+        )}
+      </div>
+
+      <div className="reader-scroll">
+        <h1 className="subject">{m.subject || '(bez předmětu)'}</h1>
+        {visibleTags(m.flags.keywords).length > 0 && (
+          <div className="row-tags">
+            {visibleTags(m.flags.keywords).map((k) => (
+              <Tag key={k} name={k} onOpen={p.onTag} />
+            ))}
+          </div>
+        )}
+
+        {others.length > 0 && (
+          <details className="thread">
+            <summary>Vlákno: {thread.length} zpráv</summary>
+            {thread.map((t) => (
+              <div key={t.id} className={`thread-item ${t.id === m.id ? 'current' : ''}`}>
+                <span>{who(t.from)}</span>
+                <span className="muted ellipsis">{t.snippet}</span>
+                <span className="muted">{fmtDate(t.date)}</span>
+              </div>
+            ))}
+          </details>
+        )}
+
+        <AnnotationCard key={`${m.id}-${rev}`} m={m} guard={p.guard} onSaved={() => setRev((r) => r + 1)} />
+
+        <div className="msg-head">
+          <div className="avatar big" style={{ background: `hsl(${hue(m.from?.address ?? '')} 55% 52%)` }} aria-hidden>
+            {initials(who(m.from))}
+          </div>
+          <div className="msg-meta">
+            <div>
+              <strong>{who(m.from)}</strong> <span className="muted">&lt;{m.from?.address}&gt;</span>
+            </div>
+            <div className="muted small">Komu: {m.to.map(full).join(', ')}</div>
+            {m.cc.length > 0 && <div className="muted small">Kopie: {m.cc.map(full).join(', ')}</div>}
+            {m.bcc.length > 0 && <div className="muted small">Skrytá: {m.bcc.map(full).join(', ')}</div>}
+          </div>
+          <div className="muted small right">
+            {fmtDate(m.date, true)}
+            <br />
+            {account?.name} · {FOLDER_LABEL[m.folderSpecialUse ?? ''] ?? m.folder}
+          </div>
+        </div>
+
+        {m.attachments.filter((a) => !a.inline).length > 0 && (
+          <div className="attachments">
+            {m.attachments
+              .filter((a) => !a.inline)
+              .map((a) => (
+                <div key={a.id} className="att">
+                  <button className="att-open" onClick={() => p.guard(api.openAttachment(a.id))} title="Otevřít">
+                    📎 {a.filename} <span className="muted">{fmtSize(a.size)}</span>
+                  </button>
+                  <button className="icon" onClick={() => p.guard(api.saveAttachment(a.id), 'Uloženo')} title="Uložit jako…">
+                    ⤓
+                  </button>
+                </div>
+              ))}
+          </div>
+        )}
+
+        {m.html && (
+          <div className="body-switch">
+            <button className={`chip ${showHtml ? 'on' : ''}`} onClick={() => setShowHtml(true)}>
+              HTML
+            </button>
+            <button className={`chip ${!showHtml ? 'on' : ''}`} onClick={() => setShowHtml(false)}>
+              Text
+            </button>
+            {showHtml && hasRemote && !allowRemote && (
+              <span className="remote-note">
+                Vzdálené obrázky jsou blokované.{' '}
+                <button className="link" onClick={() => setAllowRemote(true)}>
+                  Zobrazit
+                </button>
+              </span>
+            )}
+          </div>
+        )}
+        <div className="body">{m.html && showHtml ? <HtmlBody html={m.html} allowRemote={allowRemote} /> : <TextBody text={m.text} />}</div>
+      </div>
+    </section>
+  );
+}
