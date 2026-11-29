@@ -32,6 +32,10 @@ export function createApi(
   ctx: { mcp: () => { url: string | null; error: string | null }; cliPath: string; node: NodeCommand; chat: ChatService },
 ) {
   const user = new Agent(core, 'user', 'desktop');
+  /** Remove the old copy of an edited draft (only ever a message in Drafts). */
+  const dropDraft = async (id?: number) => {
+    if (id && core.isDraft(id)) await user.deletePermanently([id]).catch(() => undefined);
+  };
   const withCaps = (a: Account) => ({
     ...a,
     aiCan: Object.fromEntries(
@@ -85,8 +89,19 @@ export function createApi(
     // compose
     replyInput: (id: number, replyAll: boolean) => core.replyInput(id, { replyAll, text: '' }),
     forwardInput: (id: number) => core.forwardInput(id, [], { includeAttachments: true }),
-    send: (input: SendInput) => user.send(input),
-    saveDraft: (input: SendInput) => user.saveDraft(input),
+    // replacesDraftId: the draft being edited; it is deleted once the new version is sent or saved
+    send: async (input: SendInput, replacesDraftId?: number) => {
+      const r = await user.send(input);
+      if (r.status === 'sent') await dropDraft(replacesDraftId);
+      return r;
+    },
+    saveDraft: async (input: SendInput, replacesDraftId?: number) => {
+      const r = await user.saveDraft(input);
+      await dropDraft(replacesDraftId);
+      return r;
+    },
+    editDraftInput: (id: number) => core.draftInput(id),
+    signatureFromSent: (accountId: string) => core.signatureFromSent(accountId),
     pickFiles: async () => {
       const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()!, { properties: ['openFile', 'multiSelections'] });
       return r.canceled ? [] : r.filePaths.map((p) => ({ path: p, filename: basename(p) }));

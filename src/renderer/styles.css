@@ -1078,3 +1078,23 @@ button.tag.colored:hover {
   display: flex;
   justify-content: flex-end;
 }
+
+.signature-preview {
+  margin: 8px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px;
+  background: #fff;
+}
+.signature-preview > .muted {
+  display: block;
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+textarea.mono {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+.signature-preview .mail-frame {
+  height: 200px;
+}

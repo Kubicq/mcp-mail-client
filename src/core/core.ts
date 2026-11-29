@@ -9,7 +9,7 @@ import { stripQuoted } from './extract.js';
 import { discoverAccount, type DiscoverDeps, type DiscoveredConfig } from './discover.js';
 import { AccountSession, imapFlagNames } from './imap/session.js';
 import { FileSecretStore, secretKey, type SecretStore } from './secrets.js';
-import { buildRaw, smtpSend, smtpVerify } from './smtp/compose.js';
+import { buildRaw, extractSignatureHtml, plainSignature, smtpSend, smtpVerify } from './smtp/compose.js';
 import type {
   Account,
   AccountSettings,
@@ -435,6 +435,59 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     const built = await buildRaw(account, input, await this.original(input));
     await this.session(account.id).append(drafts.path, built.raw, ['\\Draft', '\\Seen']);
     return { messageId: built.messageId, folder: drafts.path };
+  }
+
+  /** Is this message in its account's Drafts folder? */
+  isDraft(id: number): boolean {
+    const s = this.store.getSummary(id);
+    return !!s && s.folderSpecialUse === 'drafts';
+  }
+
+  /** The HTML signature found in the newest of the account's sent messages that carries a marked one. */
+  async signatureFromSent(accountId: string): Promise<string | null> {
+    const sent = this.store.search({ accountId, folder: 'sent', limit: 30 }).messages;
+    for (const s of sent) {
+      const d = await this.getMessage(s.id).catch(() => null);
+      const sig = d?.html ? extractSignatureHtml(d.html) : null;
+      if (sig) return sig;
+    }
+    return null;
+  }
+
+  /**
+   * A saved draft as a SendInput, to edit and then send or save again: recipients, subject, text, the
+   * attachments (downloaded) and the message it replies to, so threading survives. The account signature
+   * that saving added is taken out, so it is not added twice.
+   */
+  async draftInput(id: number): Promise<SendInput> {
+    if (!this.isDraft(id)) throw new Error(`Message ${id} is not a draft`);
+    const d = await this.getMessage(id);
+    const account = this.getAccount(d.accountId);
+    // Take off the signature saving added (it sits before the quoted original, if any): it is added again on save/send.
+    let text = d.text.replace(/\r\n/g, '\n');
+    const sig = plainSignature(account).replace(/\r\n/g, '\n');
+    if (sig.trim()) {
+      const block = `\n\n-- \n${sig}`;
+      const at = text.indexOf(block);
+      // a draft written elsewhere may carry a different signature: then the text is left as it is
+      if (at >= 0) text = text.slice(0, at) + text.slice(at + block.length);
+    }
+    const attachments: NonNullable<SendInput['attachments']> = [];
+    for (const a of d.attachments.filter((x) => !x.inline)) {
+      const file = await this.getAttachment(a.id);
+      attachments.push({ filename: file.filename, contentType: file.contentType, content: file.content.toString('base64'), encoding: 'base64' });
+    }
+    const replyTo = d.inReplyTo ? this.store.findByMessageId(d.accountId, d.inReplyTo) : undefined;
+    return {
+      accountId: d.accountId,
+      to: d.to,
+      cc: d.cc,
+      bcc: d.bcc,
+      subject: d.subject,
+      text,
+      replyToMessageId: replyTo,
+      attachments,
+    };
   }
 
   // ------------------------------------------------------- reply / forward

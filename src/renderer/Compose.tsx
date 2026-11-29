@@ -39,7 +39,15 @@ function AddressField({ label, value, onChange, autoFocus }: { label: string; va
   );
 }
 
-export function Compose(p: { initial: SendInput; accounts: AccountView[]; onClose: () => void; onSent: (text: string) => void; guard: Guard }) {
+export function Compose(p: {
+  initial: SendInput;
+  /** Editing this saved draft: it is deleted once the message is sent or saved again. */
+  replacesDraftId?: number;
+  accounts: AccountView[];
+  onClose: () => void;
+  onSent: (text: string) => void;
+  guard: Guard;
+}) {
   const [accountId, setAccountId] = useState(p.initial.accountId);
   const [to, setTo] = useState(joinAddresses(p.initial.to));
   const [cc, setCc] = useState(joinAddresses(p.initial.cc));
@@ -53,11 +61,11 @@ export function Compose(p: { initial: SendInput; accounts: AccountView[]; onClos
   const isReply = !!p.initial.replyToMessageId;
 
   useEffect(() => {
-    if (isReply) {
+    if (isReply || p.replacesDraftId) {
       body.current?.focus();
       body.current?.setSelectionRange(0, 0);
     }
-  }, [isReply]);
+  }, [isReply]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const input = (): SendInput => ({
     ...p.initial,
@@ -76,14 +84,14 @@ export function Compose(p: { initial: SendInput; accounts: AccountView[]; onClos
     if (!i.to.length && !i.cc?.length && !i.bcc?.length) return alert('Zadejte alespoň jednoho příjemce.');
     if (!subject.trim() && !confirm('Odeslat bez předmětu?')) return;
     setBusy(true);
-    const r = await p.guard(api.send(i));
+    const r = await p.guard(api.send(i, p.replacesDraftId));
     setBusy(false);
     if (r) p.onSent(r.status === 'sent' ? 'Odesláno' : 'Čeká na schválení');
   };
 
   const draft = async () => {
     setBusy(true);
-    const r = await p.guard(api.saveDraft(input()));
+    const r = await p.guard(api.saveDraft(input(), p.replacesDraftId));
     setBusy(false);
     if (r) p.onSent('Uloženo do konceptů');
   };
@@ -107,7 +115,7 @@ export function Compose(p: { initial: SendInput; accounts: AccountView[]; onClos
         }}
       >
         <header>
-          <strong>{isReply ? 'Odpověď' : subject.startsWith('Fwd:') ? 'Přeposlat' : 'Nová zpráva'}</strong>
+          <strong>{p.replacesDraftId ? 'Úprava konceptu' : isReply ? 'Odpověď' : subject.startsWith('Fwd:') ? 'Přeposlat' : 'Nová zpráva'}</strong>
           <button className="icon" onClick={close} aria-label="Zavřít">
             ×
           </button>

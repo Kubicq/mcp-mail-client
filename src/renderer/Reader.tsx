@@ -12,13 +12,14 @@ interface Actions {
   deleteForever: () => Promise<void>;
   reply: (all: boolean) => unknown;
   forward: () => unknown;
+  editDraft: () => unknown;
 }
 
 /**
  * Email HTML in a sandboxed iframe: no scripts, no same-origin, remote content blocked by CSP until the
  * user allows it, links open in the system browser (window open handler in main).
  */
-function HtmlBody({ html, allowRemote }: { html: string; allowRemote: boolean }) {
+export function HtmlBody({ html, allowRemote }: { html: string; allowRemote: boolean }) {
   const dark = window.matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset['theme'] !== 'light';
   const srcdoc = useMemo(() => {
     const csp = `default-src 'none'; style-src 'unsafe-inline'${allowRemote ? ' https: http:' : ''}; img-src data:${allowRemote ? ' https: http:' : ''}; font-src data:${allowRemote ? ' https:' : ''}`;
@@ -138,7 +139,8 @@ export function Reader(p: { messageId: number | null; selectedCount: number; acc
   const [thread, setThread] = useState<MessageSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [allowRemote, setAllowRemote] = useState(false);
-  const [showHtml, setShowHtml] = useState(true);
+  /** null = follow the account's message format setting */
+  const [showHtml, setShowHtml] = useState<boolean | null>(null);
   const [rev, setRev] = useState(0);
 
   useEffect(() => {
@@ -166,18 +168,27 @@ export function Reader(p: { messageId: number | null; selectedCount: number; acc
 
   const folders = p.folders[m.accountId] ?? [];
   const account = p.accounts.find((a) => a.id === m.accountId);
+  const htmlOn = showHtml ?? account?.settings.messageFormat !== 'text';
   const hasRemote = !!m.html && /<img[^>]+src=["']?https?:/i.test(m.html);
   const others = thread.filter((t) => t.id !== m.id);
 
   return (
     <section className="reader">
       <div className="toolbar">
-        <button onClick={() => p.actions.reply(false)} title="Odpovědět (r)">
-          ↩ Odpovědět
-        </button>
-        <button onClick={() => p.actions.reply(true)} title="Odpovědět všem (a)">
-          ⤶ Všem
-        </button>
+        {m.folderSpecialUse === 'drafts' ? (
+          <button className="primary" onClick={() => p.actions.editDraft()} title="Otevřít koncept k úpravě a odeslání (Enter)">
+            ✎ Upravit
+          </button>
+        ) : (
+          <>
+            <button onClick={() => p.actions.reply(false)} title="Odpovědět (r)">
+              ↩ Odpovědět
+            </button>
+            <button onClick={() => p.actions.reply(true)} title="Odpovědět všem (a)">
+              ⤶ Všem
+            </button>
+          </>
+        )}
         <button onClick={() => p.actions.forward()} title="Přeposlat (f)">
           ↪ Přeposlat
         </button>
@@ -282,13 +293,13 @@ export function Reader(p: { messageId: number | null; selectedCount: number; acc
 
         {m.html && (
           <div className="body-switch">
-            <button className={`chip ${showHtml ? 'on' : ''}`} onClick={() => setShowHtml(true)}>
+            <button className={`chip ${htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(true)}>
               HTML
             </button>
-            <button className={`chip ${!showHtml ? 'on' : ''}`} onClick={() => setShowHtml(false)}>
+            <button className={`chip ${!htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(false)}>
               Text
             </button>
-            {showHtml && hasRemote && !allowRemote && (
+            {htmlOn && hasRemote && !allowRemote && (
               <span className="remote-note">
                 Vzdálené obrázky jsou blokované.{' '}
                 <button className="link" onClick={() => setAllowRemote(true)}>
@@ -298,7 +309,7 @@ export function Reader(p: { messageId: number | null; selectedCount: number; acc
             )}
           </div>
         )}
-        <div className="body">{m.html && showHtml ? <HtmlBody html={m.html} allowRemote={allowRemote} /> : <TextBody text={m.text} />}</div>
+        <div className="body">{m.html && htmlOn ? <HtmlBody html={m.html} allowRemote={allowRemote} /> : <TextBody text={m.text} />}</div>
       </div>
     </section>
   );

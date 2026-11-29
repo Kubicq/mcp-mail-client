@@ -300,6 +300,36 @@ test('save draft to Drafts', async () => {
   assert.equal(drafts[0]!.flags.draft, true);
 });
 
+test('a saved reply draft loads back for editing: same thread, attachments, signature not doubled', async () => {
+  await core.updateAccount(accountId, { signature: 'Jakub\nJL Studio' });
+  const original = core.search({ accountId, folder: 'inbox', order: 'oldest' }).messages[0]!;
+  const input = await core.replyInput(original.id, { text: 'Na tom pracuji.', quote: false });
+  const saved = await core.saveDraft({ ...input, attachments: [{ filename: 'kalkulace.txt', content: 'cena', contentType: 'text/plain' }] });
+  const draft = core.search({ accountId, folder: 'drafts' }).messages.find((m) => m.messageId === saved.messageId)!;
+  assert.ok(core.isDraft(draft.id));
+  assert.equal(core.isDraft(original.id), false);
+
+  const back = await core.draftInput(draft.id);
+  assert.equal(back.text?.trim(), 'Na tom pracuji.');
+  assert.equal(back.replyToMessageId, original.id);
+  assert.equal(back.subject, input.subject);
+  assert.deepEqual(back.to.map((a) => (typeof a === 'string' ? a : a.address)), input.to.map((a) => (typeof a === 'string' ? a : a.address)));
+  assert.deepEqual(back.attachments?.map((a) => a.filename), ['kalkulace.txt']);
+  await assert.rejects(core.draftInput(original.id), /not a draft/);
+
+  await core.deletePermanently([draft.id]);
+
+  // HTML signature only: the draft is saved as HTML + text, and loads back without the signature
+  await core.updateAccount(accountId, { signature: '', settings: { messageFormat: 'html', signatureHtml: '<p><b>Jakub</b><br>JL Studio</p>' } });
+  const saved2 = await core.saveDraft({ ...input, text: 'Druhá verze.' });
+  const draft2 = core.search({ accountId, folder: 'drafts' }).messages.find((m) => m.messageId === saved2.messageId)!;
+  const detail = await core.getMessage(draft2.id);
+  assert.match(detail.html ?? '', /<b>Jakub<\/b>/);
+  assert.equal((await core.draftInput(draft2.id)).text?.trim(), 'Druhá verze.');
+  await core.deletePermanently([draft2.id]);
+  await core.updateAccount(accountId, { signature: '', settings: { signatureHtml: '' } });
+});
+
 test('trash and permanent delete', async () => {
   const reply = core.search({ accountId, subject: 'Re: Žluť', folder: 'inbox' }).messages[0]!;
   await core.trash([reply.id]);

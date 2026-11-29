@@ -37,6 +37,13 @@ export interface AccountSettings {
   saveSentCopy: boolean;
   /** Which folders to sync. */
   syncFolders: 'all' | 'subscribed' | string[];
+  /**
+   * 'html' (default when unset): messages open as HTML and are sent as HTML with a plain-text alternative.
+   * 'text': messages open as plain text and are sent as plain text only.
+   */
+  messageFormat?: 'html' | 'text';
+  /** HTML signature for HTML messages; the plain-text alternative uses `signature` or this one as text. */
+  signatureHtml?: string;
 }
 
 export interface Account {

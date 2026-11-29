@@ -275,6 +275,17 @@ export class Store {
     return refs[0] ?? m.messageId ?? `local:${m.folderId}:${m.uid}`;
   }
 
+  /** Local id of a message by its Message-ID header, preferring copies outside Drafts and Sent. */
+  findByMessageId(accountId: string, messageId: string): number | undefined {
+    const r = this.db.get<{ id: number }>(
+      `SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id
+        WHERE m.account_id = ? AND m.message_id = ?
+        ORDER BY CASE WHEN f.special_use IN ('drafts', 'sent') THEN 1 ELSE 0 END, m.id LIMIT 1`,
+      [accountId, messageId],
+    );
+    return r?.id;
+  }
+
   insertMessage(m: MessageInsert): number {
     return this.db.transaction(() => {
       const threadId = this.resolveThread(m);

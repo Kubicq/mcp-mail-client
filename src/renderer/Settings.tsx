@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type AccountView } from './api.js';
 import type { AiPermissionLevel } from '../core/types.js';
 import { getTheme, setTheme, type ThemeMode } from './theme.js';
+import { HtmlBody } from './Reader.js';
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
 
@@ -45,6 +46,8 @@ interface Form {
   user: string;
   password: string;
   signature: string;
+  messageFormat: 'html' | 'text';
+  signatureHtml: string;
   initialSyncDays: number;
   syncIntervalMinutes: number;
   level: AiPermissionLevel;
@@ -66,6 +69,8 @@ const blank: Form = {
   user: '',
   password: '',
   signature: '',
+  messageFormat: 'html',
+  signatureHtml: '',
   initialSyncDays: 90,
   syncIntervalMinutes: 5,
   level: 'draft',
@@ -87,6 +92,8 @@ const fromAccount = (a: AccountView): Form => ({
   user: a.imap.user,
   password: '',
   signature: a.signature,
+  messageFormat: a.settings.messageFormat ?? 'html',
+  signatureHtml: a.settings.signatureHtml ?? '',
   initialSyncDays: a.settings.initialSyncDays,
   syncIntervalMinutes: a.settings.syncIntervalMinutes,
   level: a.aiPolicy.level,
@@ -161,7 +168,12 @@ function AccountEditor({ account, onDone, guard, notifyAdded }: { account: Accou
       imap: { host: f.imapHost, port: f.imapPort, secure: f.imapSecure, user },
       smtp: { host: f.smtpHost, port: f.smtpPort, secure: f.smtpSecure, user },
       signature: f.signature,
-      settings: { initialSyncDays: f.initialSyncDays, syncIntervalMinutes: f.syncIntervalMinutes },
+      settings: {
+        initialSyncDays: f.initialSyncDays,
+        syncIntervalMinutes: f.syncIntervalMinutes,
+        messageFormat: f.messageFormat,
+        signatureHtml: f.signatureHtml,
+      },
       aiPolicy: { level: f.level, allowMove: f.allowMove, allowTrash: f.allowTrash, allowPermanentDelete: f.allowPermanentDelete },
     };
     let ok: unknown;
@@ -262,10 +274,45 @@ function AccountEditor({ account, onDone, guard, notifyAdded }: { account: Accou
         </div>
       )}
 
+      <h3>Zprávy a podpis</h3>
       <label className="field">
-        <span>Podpis</span>
+        <span>Formát zpráv</span>
+        <select value={f.messageFormat} onChange={(e) => set('messageFormat', e.target.value as Form['messageFormat'])}>
+          <option value="html">HTML: zobrazovat i odesílat v HTML (s HTML podpisem)</option>
+          <option value="text">Prostý text: zobrazovat i odesílat jako text</option>
+        </select>
+      </label>
+      <p className="hint">
+        HTML zprávy se odesílají i s textovou verzí pro programy, které HTML neumí. U jednotlivé zprávy můžete zobrazení vždy přepnout
+        tlačítky HTML / Text.
+      </p>
+      <label className="field">
+        <span>HTML podpis</span>
+        <textarea rows={5} className="mono" value={f.signatureHtml} onChange={(e) => set('signatureHtml', e.target.value)} placeholder="<p>Jméno<br>Firma</p>" />
+      </label>
+      {account && (
+        <button
+          onClick={async () => {
+            const sig = await guard(api.signatureFromSent(account.id));
+            if (sig) set('signatureHtml', sig);
+            else if (sig === null) alert('V odeslaných zprávách jsem podpis nenašel. Vložte jeho HTML ručně.');
+          }}
+          title="Najde podpis v nejnovější odeslané zprávě, kde ho označil poštovní program (Thunderbird, Gmail…)"
+        >
+          Převzít z odeslané zprávy
+        </button>
+      )}
+      {f.signatureHtml.trim() && (
+        <div className="signature-preview">
+          <span className="muted">Náhled</span>
+          <HtmlBody html={f.signatureHtml} allowRemote />
+        </div>
+      )}
+      <label className="field">
+        <span>Textový podpis</span>
         <textarea rows={3} value={f.signature} onChange={(e) => set('signature', e.target.value)} />
       </label>
+      <p className="hint">Pro textové zprávy a textovou verzi HTML zpráv. Když je prázdný, použije se HTML podpis převedený na text.</p>
 
       <h3>Oprávnění AI</h3>
       <div className="levels">

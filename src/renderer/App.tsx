@@ -25,7 +25,13 @@ export function App() {
   const [limit, setLimit] = useState(PAGE);
   const [selected, setSelected] = useState<number[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
-  const [compose, setCompose] = useState<SendInput | null>(null);
+  const [compose, setComposeState] = useState<SendInput | null>(null);
+  /** Draft being edited in the compose window: it is replaced once the new version is sent or saved. */
+  const [editingDraft, setEditingDraft] = useState<number | null>(null);
+  const setCompose = (input: SendInput | null, draftId: number | null = null) => {
+    setComposeState(input);
+    setEditingDraft(input ? draftId : null);
+  };
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [toast, setToast] = useState<{ text: string; undo?: number; error?: boolean } | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -136,6 +142,11 @@ export function App() {
       },
       reply: async (all: boolean) => activeId && setCompose((await guard(api.replyInput(activeId, all))) ?? null),
       forward: async () => activeId && setCompose((await guard(api.forwardInput(activeId))) ?? null),
+      editDraft: async () => {
+        if (!activeId) return;
+        const input = await guard(api.editDraftInput(activeId));
+        if (input) setCompose(input, activeId);
+      },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ids.join(','), activeId, list],
@@ -186,6 +197,8 @@ export function App() {
         u: () => void actions.flag({ seen: false }),
         c: newMessage,
         '/': () => document.getElementById('search')?.focus(),
+        // Enter opens a draft for editing; on anything else it keeps its normal meaning (e.g. a focused button)
+        ...(msgs[i]?.folderSpecialUse === 'drafts' && !t?.closest('button') ? { Enter: () => void actions.editDraft() } : {}),
         Escape: () => (mailbox.tag ? closeTag() : filtersOn ? clearFilters() : undefined),
       };
       const fn = map[e.key];
@@ -263,10 +276,13 @@ export function App() {
       {compose && (
         <Compose
           initial={compose}
+          replacesDraftId={editingDraft ?? undefined}
           accounts={accounts}
           onClose={() => setCompose(null)}
           guard={guard}
           onSent={(text) => {
+            // the edited draft has been replaced: don't keep showing the old copy
+            if (editingDraft && editingDraft === activeId) setActiveId(null);
             setCompose(null);
             notify(text);
           }}
