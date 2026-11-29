@@ -70,3 +70,24 @@ export const FOLDER_ICON: Record<string, string> = {
 };
 
 export const PRIORITY_LABEL: Record<string, string> = { urgent: 'Naléhavé', high: 'Vysoká', normal: 'Normální', low: 'Nízká' };
+
+/**
+ * Display names for an account's folders: special folders get their Czech name, others their path.
+ * If two would read the same (e.g. "Archive" and "Archiv"), the path is added so they can be told apart.
+ */
+export function folderLabels(folders: { path: string; specialUse: string | null }[]): Map<string, string> {
+  const base = folders.map((f) => ({ path: f.path, label: (f.specialUse && FOLDER_LABEL[f.specialUse]) || f.path }));
+  const count = new Map<string, number>();
+  for (const b of base) count.set(b.label.toLowerCase(), (count.get(b.label.toLowerCase()) ?? 0) + 1);
+  return new Map(base.map((b) => [b.path, (count.get(b.label.toLowerCase()) ?? 0) > 1 && b.label !== b.path ? `${b.label} (${b.path})` : b.label]));
+}
+
+/** Choices for automatic emptying of the trash (days; 0 = never). */
+export const TRASH_RETENTION: [number, string][] = [
+  [0, 'nikdy'],
+  [7, 'po 7 dnech'],
+  [14, 'po 14 dnech'],
+  [30, 'po 30 dnech'],
+  [60, 'po 60 dnech'],
+  [90, 'po 90 dnech'],
+];

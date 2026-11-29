@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type AccountView } from './api.js';
+import { TRASH_RETENTION } from './util.js';
 import type { AiPermissionLevel } from '../core/types.js';
 import { getTheme, setTheme, type ThemeMode } from './theme.js';
 import { HtmlBody } from './Reader.js';
@@ -50,6 +51,7 @@ interface Form {
   signatureHtml: string;
   initialSyncDays: number;
   syncIntervalMinutes: number;
+  trashRetentionDays: number;
   level: AiPermissionLevel;
   allowMove: boolean;
   allowTrash: boolean;
@@ -73,6 +75,7 @@ const blank: Form = {
   signatureHtml: '',
   initialSyncDays: 90,
   syncIntervalMinutes: 5,
+  trashRetentionDays: 0,
   level: 'draft',
   allowMove: true,
   allowTrash: true,
@@ -96,6 +99,7 @@ const fromAccount = (a: AccountView): Form => ({
   signatureHtml: a.settings.signatureHtml ?? '',
   initialSyncDays: a.settings.initialSyncDays,
   syncIntervalMinutes: a.settings.syncIntervalMinutes,
+  trashRetentionDays: a.settings.trashRetentionDays ?? 0,
   level: a.aiPolicy.level,
   allowMove: a.aiPolicy.allowMove,
   allowTrash: a.aiPolicy.allowTrash,
@@ -171,6 +175,7 @@ function AccountEditor({ account, onDone, guard, notifyAdded }: { account: Accou
       settings: {
         initialSyncDays: f.initialSyncDays,
         syncIntervalMinutes: f.syncIntervalMinutes,
+        trashRetentionDays: f.trashRetentionDays,
         messageFormat: f.messageFormat,
         signatureHtml: f.signatureHtml,
       },
@@ -273,6 +278,19 @@ function AccountEditor({ account, onDone, guard, notifyAdded }: { account: Accou
           </label>
         </div>
       )}
+
+      <h3>Koš</h3>
+      <label className="field">
+        <span>Zprávy v koši trvale mazat</span>
+        <select value={f.trashRetentionDays} onChange={(e) => set('trashRetentionDays', Number(e.target.value))}>
+          {TRASH_RETENTION.map(([d, label]) => (
+            <option key={d} value={d}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="hint">Počítá se od chvíle, kdy zpráva do koše přišla. Trvale smazané zprávy nejde vrátit.</p>
 
       <h3>Zprávy a podpis</h3>
       <label className="field">

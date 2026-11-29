@@ -32,6 +32,48 @@ export interface TagInfo {
 
 const ORDER = ['inbox', 'drafts', 'sent', 'archive', 'junk', 'trash'];
 
+const COLLAPSED_KEY = 'sidebar.collapsed';
+
+/** Which sidebar sections (account ids, "all", "tags") are collapsed; remembered across restarts. */
+function useCollapsed(): [Set<string>, (key: string) => void] {
+  const [set, setSet] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]') as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const toggle = (key: string) =>
+    setSet((cur) => {
+      const next = new Set(cur);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+      return next;
+    });
+  return [set, toggle];
+}
+
+/** Section heading that folds the section away; when folded it can show a summary badge. */
+function SectionHead(p: { id: string; collapsed: boolean; onToggle: (id: string) => void; title?: string; active?: boolean; badge?: number; children: React.ReactNode }) {
+  return (
+    <h3 className={`section-head ${p.active ? 'active-within' : ''}`} title={p.title}>
+      <button
+        className="section-toggle"
+        onClick={() => p.onToggle(p.id)}
+        aria-expanded={!p.collapsed}
+        title={p.collapsed ? 'Rozbalit' : 'Sbalit'}
+      >
+        <span className="chevron" aria-hidden>
+          {p.collapsed ? '▸' : '▾'}
+        </span>
+        {p.children}
+        {p.collapsed && !!p.badge && <span className="badge">{p.badge}</span>}
+      </button>
+    </h3>
+  );
+}
+
 export function Sidebar(p: {
   accounts: AccountView[];
   folders: Record<string, FolderView[]>;
@@ -48,6 +90,7 @@ export function Sidebar(p: {
   onToggleChat: () => void;
 }) {
   const isMail = p.view.kind === 'mail' && !p.mailbox.tag;
+  const [collapsed, toggle] = useCollapsed();
   const unifiedUnread = (use: string) =>
     Object.values(p.folders)
       .flat()
@@ -79,8 +122,10 @@ export function Sidebar(p: {
       <div className="nav-scroll">
         {p.accounts.length > 1 && (
           <section>
-            <h3>Všechny účty</h3>
-            {['inbox', 'drafts', 'sent', 'archive'].map((use) =>
+            <SectionHead id="all" collapsed={collapsed.has('all')} onToggle={toggle} badge={unifiedUnread('inbox')} active={isMail && !p.mailbox.accountId}>
+              <span className="acc-name">Všechny účty</span>
+            </SectionHead>
+            {!collapsed.has('all') && ['inbox', 'drafts', 'sent', 'archive'].map((use) =>
               item(
                 FOLDER_LABEL[use]!,
                 FOLDER_ICON[use]!,
@@ -95,16 +140,25 @@ export function Sidebar(p: {
         {p.accounts.map((a) => {
           const fs = p.folders[a.id] ?? [];
           const special = ORDER.map((u) => fs.find((f) => f.specialUse === u)).filter((f): f is FolderView => !!f);
-          const other = fs.filter((f) => !f.specialUse || !ORDER.includes(f.specialUse));
+          // Everything not shown as a special folder above, including a second candidate for the same role.
+          const other = fs.filter((f) => !special.includes(f));
+          const folded = collapsed.has(a.id);
           return (
             <section key={a.id}>
-              <h3 title={a.email}>
+              <SectionHead
+                id={a.id}
+                collapsed={folded}
+                onToggle={toggle}
+                title={a.email}
+                badge={fs.find((f) => f.specialUse === 'inbox')?.unread}
+                active={isMail && p.mailbox.accountId === a.id}
+              >
                 <span className="acc-name">{a.name}</span>
                 <span className={`ai-chip level-${a.aiPolicy.level}`} title={`Oprávnění AI: ${a.aiPolicy.level}`}>
                   AI
                 </span>
-              </h3>
-              {special.map((f) =>
+              </SectionHead>
+              {!folded && special.map((f) =>
                 item(
                   FOLDER_LABEL[f.specialUse!] ?? f.name,
                   FOLDER_ICON[f.specialUse!] ?? '▸',
@@ -113,7 +167,7 @@ export function Sidebar(p: {
                   f.specialUse === 'inbox' || f.specialUse === 'junk' ? f.unread : f.specialUse === 'drafts' ? f.total : undefined,
                 ),
               )}
-              {other.map((f) => (
+              {!folded && other.map((f) => (
                 <div key={f.path} style={{ paddingLeft: `${Math.max(0, f.path.split(f.delimiter).length - 1) * 12}px` }}>
                   {item(f.name, '▸', isMail && p.mailbox.accountId === a.id && p.mailbox.folder === f.path, () => p.onMailbox({ accountId: a.id, folder: f.path }), f.unread, f.path)}
                 </div>
@@ -124,8 +178,10 @@ export function Sidebar(p: {
 
         {p.tags.length > 0 && (
           <section className="tag-nav">
-            <h3>Štítky</h3>
-            {p.tags.map((t) => (
+            <SectionHead id="tags" collapsed={collapsed.has('tags')} onToggle={toggle} active={p.view.kind === 'mail' && !!p.mailbox.tag}>
+              <span className="acc-name">Štítky</span>
+            </SectionHead>
+            {!collapsed.has('tags') && p.tags.map((t) => (
               <button
                 key={t.name}
                 className={`nav-item ${p.view.kind === 'mail' && p.mailbox.tag === t.name ? 'active' : ''}`}

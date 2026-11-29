@@ -84,6 +84,8 @@ export function createApi(
     setFlags: (ids: number[], change: FlagChange) => user.setFlags(ids, change),
     move: (ids: number[], destination: string) => user.move(ids, destination),
     deletePermanently: (ids: number[]) => user.deletePermanently(ids),
+    emptyTrash: (accountId: string) => core.emptyTrash(accountId),
+    purgeTrash: (accountId?: string) => core.purgeTrash(accountId),
     annotate: (messageId: number, scope: 'message' | 'thread', patch: AnnotationPatch) => user.annotate(messageId, scope, patch),
     createFolder: (accountId: string, path: string) => user.createFolder(accountId, path),
 
@@ -167,6 +169,7 @@ export function createApi(
       core.playbookChanged('rule', id);
     },
     testRule: (input: Pick<RuleInput, 'match' | 'conditions' | 'accountId'>) => core.testRule(input),
+    findFromSender: (q: { value: string; scope: 'address' | 'domain'; accountId?: string | null; where: 'inbox' | 'all' }) => core.findFromSender(q),
     runRuleOnInbox: (id: number) => core.runRuleOnInbox(id),
     playbookHistory: (kind: 'guideline' | 'rule', id: number) => core.playbook.listHistory(kind, id),
     /** Restore an earlier version (recreates the entity if it was deleted). */

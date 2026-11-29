@@ -292,10 +292,10 @@ export class Store {
       const r = this.db.run(
         `INSERT INTO messages (account_id, folder_id, uid, message_id, in_reply_to, references_json, thread_id,
            subject, from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, date, size,
-           seen, flagged, answered, draft, keywords_json, has_attachments)
+           seen, flagged, answered, draft, keywords_json, has_attachments, folder_since)
          VALUES (:accountId, :folderId, :uid, :messageId, :inReplyTo, :references, :threadId,
            :subject, :fromName, :fromAddr, :to, :cc, :bcc, :replyTo, :date, :size,
-           :seen, :flagged, :answered, :draft, :keywords, :hasAttachments)
+           :seen, :flagged, :answered, :draft, :keywords, :hasAttachments, :folderSince)
          ON CONFLICT(folder_id, uid) DO NOTHING`,
         {
           ...m,
@@ -307,6 +307,7 @@ export class Store {
           answered: m.flags.answered,
           draft: m.flags.draft,
           keywords: m.flags.keywords,
+          folderSince: new Date().toISOString(),
         },
       );
       if (!r.changes) {
@@ -390,7 +391,17 @@ export class Store {
 
   /** Message moved on the server: keep the local row (and its body) but point it at the new folder/UID. */
   relocateMessage(id: number, folderId: number, uid: number): void {
-    this.db.run('UPDATE messages SET folder_id = ?, uid = ? WHERE id = ?', [folderId, uid, id]);
+    this.db.run('UPDATE messages SET folder_id = ?, uid = ?, folder_since = ? WHERE id = ?', [folderId, uid, new Date().toISOString(), id]);
+  }
+
+  /** Messages that have been in a folder since before `cutoff` (ISO); used to empty the trash. */
+  idsInFolderSince(folderId: number, cutoff?: string): number[] {
+    return this.db
+      .all<{ id: number }>(
+        cutoff ? 'SELECT id FROM messages WHERE folder_id = ? AND COALESCE(folder_since, date) < ?' : 'SELECT id FROM messages WHERE folder_id = ?',
+        cutoff ? [folderId, cutoff] : [folderId],
+      )
+      .map((r) => r.id);
   }
 
   private summarySelect = `SELECT m.id, m.account_id, m.uid, m.message_id, m.thread_id, m.subject, m.from_name,

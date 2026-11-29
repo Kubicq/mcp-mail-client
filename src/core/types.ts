@@ -37,6 +37,8 @@ export interface AccountSettings {
   saveSentCopy: boolean;
   /** Which folders to sync. */
   syncFolders: 'all' | 'subscribed' | string[];
+  /** Permanently delete messages that have been in the Trash for this many days. 0 / unset = never. */
+  trashRetentionDays?: number;
   /**
    * 'html' (default when unset): messages open as HTML and are sent as HTML with a plain-text alternative.
    * 'text': messages open as plain text and are sent as plain text only.

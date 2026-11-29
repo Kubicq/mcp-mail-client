@@ -8,6 +8,9 @@ import { Settings } from './Settings.js';
 import { Approvals, Activity } from './AiViews.js';
 import { Playbook } from './Playbook.js';
 import { ChatPanel } from './ChatPanel.js';
+import { ContextMenu, type MenuItem } from './ContextMenu.js';
+import { QuickRuleDialog, domainOf, type QuickRuleRequest } from './QuickRule.js';
+import { folderLabels } from './util.js';
 
 export type View = { kind: 'mail' } | { kind: 'settings' } | { kind: 'approvals' } | { kind: 'activity' } | { kind: 'playbook' };
 
@@ -166,6 +169,104 @@ export function App() {
     [ids.join(','), activeId, list],
   );
 
+  // ---------------------------------------------------- right-click menu
+  const [ctx, setCtx] = useState<{ x: number; y: number; id: number } | null>(null);
+  const [quickRule, setQuickRule] = useState<QuickRuleRequest | null>(null);
+  const closeCtx = useCallback(() => setCtx(null), []);
+
+  const openContextMenu = (e: React.MouseEvent, m: MessageSummary) => {
+    e.preventDefault();
+    // Right-click on a message outside the selection acts on that message alone.
+    if (!selected.includes(m.id)) {
+      setSelected([]);
+      setActiveId(m.id);
+    }
+    setCtx({ x: e.clientX, y: e.clientY, id: m.id });
+  };
+
+  const menuItems = (id: number): MenuItem[] => {
+    const m = list.messages.find((x) => x.id === id);
+    if (!m) return [];
+    const multi = selected.length > 1 && selected.includes(id);
+    const n = multi ? selected.length : 1;
+    const use = m.folderSpecialUse;
+    const own = accounts.some((a) => a.email === m.from?.address.toLowerCase());
+    const items: MenuItem[] = [];
+    if (multi) items.push({ kind: 'header', label: `${n} vybraných zpráv` });
+    if (!multi) {
+      if (use === 'drafts') items.push({ label: 'Upravit koncept', hint: 'Enter', onSelect: () => void actions.editDraft() });
+      else
+        items.push(
+          { label: 'Odpovědět', hint: 'R', onSelect: () => void actions.reply(false) },
+          { label: 'Odpovědět všem', hint: 'A', onSelect: () => void actions.reply(true) },
+        );
+      items.push({ label: 'Přeposlat', hint: 'F', onSelect: () => void actions.forward() }, { kind: 'separator' });
+    }
+    items.push(
+      m.flags.seen
+        ? { label: 'Označit jako nepřečtené', hint: 'U', onSelect: () => void actions.flag({ seen: false }) }
+        : { label: 'Označit jako přečtené', onSelect: () => void actions.flag({ seen: true }) },
+      m.flags.flagged
+        ? { label: 'Odebrat hvězdičku', hint: 'S', onSelect: () => void actions.flag({ flagged: false }) }
+        : { label: 'Přidat hvězdičku', hint: 'S', onSelect: () => void actions.flag({ flagged: true }) },
+      { kind: 'separator' },
+    );
+    const labels = folderLabels(folders[m.accountId] ?? []);
+    const targets = (folders[m.accountId] ?? []).filter((f) => f.path !== m.folder && f.specialUse !== 'drafts' && f.specialUse !== 'sent');
+    items.push({
+      kind: 'submenu',
+      label: 'Přesunout do',
+      items: targets.length
+        ? targets.map((f) => {
+            const label = labels.get(f.path) ?? f.path;
+            return { label, onSelect: () => void actions.move(f.path, `Přesunuto do ${label}`) };
+          })
+        : [{ kind: 'header', label: 'Žádná jiná složka' }],
+    });
+    if (use === 'junk' || use === 'trash' || use === 'archive') items.push({ label: 'Vrátit do Doručených', onSelect: () => void actions.move('inbox', 'Vráceno do Doručených') });
+    if (use !== 'archive') items.push({ label: 'Archivovat', hint: 'E', onSelect: () => void actions.move('archive', 'Archivováno') });
+    if (use !== 'junk') items.push({ label: 'Označit jako spam', hint: '!', onSelect: () => void actions.move('junk', 'Označeno jako spam') });
+    items.push({ label: use === 'trash' ? `Smazat trvale${n > 1 ? ` (${n})` : ''}` : `Smazat${n > 1 ? ` (${n})` : ''}`, hint: 'Del', danger: true, onSelect: () => void actions.trash() });
+    if (!multi && m.from && !own) {
+      const from = m.from;
+      const open = (scope: 'address' | 'domain', action: QuickRuleRequest['action'], mode: 'once' | 'rule') => () => setQuickRule({ from, accountId: m.accountId, scope, action, mode });
+      const dom = domainOf(from.address);
+      items.push(
+        { kind: 'separator' },
+        {
+          kind: 'submenu',
+          label: 'Vše od odesílatele',
+          items: [
+            { kind: 'header', label: from.address },
+            { label: 'Přesunout do…', onSelect: open('address', 'move', 'once') },
+            { label: 'Archivovat', onSelect: open('address', 'archive', 'once') },
+            { label: 'Smazat', danger: true, onSelect: open('address', 'trash', 'once') },
+            { label: 'Označit jako přečtené', onSelect: open('address', 'read', 'once') },
+            { kind: 'header', label: dom },
+            { label: 'Přesunout do…', onSelect: open('domain', 'move', 'once') },
+            { label: 'Archivovat', onSelect: open('domain', 'archive', 'once') },
+            { label: 'Smazat', danger: true, onSelect: open('domain', 'trash', 'once') },
+            { label: 'Označit jako přečtené', onSelect: open('domain', 'read', 'once') },
+          ],
+        },
+        {
+          kind: 'submenu',
+          label: 'Vytvořit pravidlo',
+          items: [
+            { label: `Vše od ${from.address} přesouvat do…`, onSelect: open('address', 'move', 'rule') },
+            { label: `Vše od ${from.address} mazat`, onSelect: open('address', 'trash', 'rule') },
+            { kind: 'separator' },
+            { label: `Vše z ${dom} přesouvat do…`, onSelect: open('domain', 'move', 'rule') },
+            { label: `Vše z ${dom} mazat`, onSelect: open('domain', 'trash', 'rule') },
+            { kind: 'separator' },
+            { label: 'Jiné pravidlo…', onSelect: () => setView({ kind: 'playbook' }) },
+          ],
+        },
+      );
+    }
+    return items;
+  };
+
   const newMessage = () => {
     const acc = mailbox.accountId ?? accounts[0]?.id;
     if (!acc) return setView({ kind: 'settings' });
@@ -284,6 +385,9 @@ export function App() {
             onTag={openTag}
             onCloseTag={closeTag}
             onClearFilters={clearFilters}
+            onContextMenu={openContextMenu}
+            guard={guard}
+            onAccountsChanged={loadAccounts}
           />
           <Reader
             key={activeId ?? 'none'}
@@ -294,6 +398,7 @@ export function App() {
             actions={actions}
             guard={guard}
             onTag={openTag}
+            onQuickRule={setQuickRule}
           />
         </>
       )}
@@ -306,6 +411,8 @@ export function App() {
         onClose={() => setChatOpen(false)}
         context={activeId ? { messageId: activeId, subject: list.messages.find((m) => m.id === activeId)?.subject } : {}}
       />
+      {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={menuItems(ctx.id)} onClose={closeCtx} />}
+      {quickRule && <QuickRuleDialog request={quickRule} accounts={accounts} folders={folders} guard={guard} onClose={() => setQuickRule(null)} />}
       {compose && (
         <Compose
           initial={compose}

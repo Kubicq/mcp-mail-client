@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { api } from './api.js';
+import { TRASH_RETENTION } from './util.js';
 import { PaperclipIcon } from './icons.js';
 import type { AccountView, FolderView, MessageSummary } from './api.js';
 import type { Mailbox } from './Sidebar.js';
@@ -20,6 +22,47 @@ interface BulkActions {
   trash: () => Promise<void>;
 }
 
+/** Bar on top of the Trash: automatic emptying (per account) and "Vysypat koš". */
+function TrashBar({ account, count, guard, onChanged }: { account?: AccountView; count: number; guard: <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>; onChanged: () => void }) {
+  if (!account) return null;
+  const days = account.settings.trashRetentionDays ?? 0;
+  return (
+    <div className="trash-bar">
+      <label>
+        Mazat automaticky{' '}
+        <select
+          value={days}
+          onChange={async (e) => {
+            const d = Number(e.target.value);
+            const r = await guard(api.updateAccount(account.id, { settings: { trashRetentionDays: d } }), d ? `Koš se bude vyprazdňovat po ${d} dnech` : 'Automatické mazání koše vypnuto');
+            if (r) {
+              onChanged();
+              if (d) void guard(api.purgeTrash(account.id));
+            }
+          }}
+        >
+          {TRASH_RETENTION.map(([d, label]) => (
+            <option key={d} value={d}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        className="danger"
+        disabled={!count}
+        onClick={async () => {
+          if (!confirm(`Trvale smazat všechny zprávy v koši (${count})? Tuto akci nelze vrátit.`)) return;
+          const n = await guard(api.emptyTrash(account.id));
+          if (n !== undefined) await guard(Promise.resolve(n), `Koš vysypán: ${n}`);
+        }}
+      >
+        Vysypat koš
+      </button>
+    </div>
+  );
+}
+
 export function MessageList(p: {
   list: { total: number; messages: MessageSummary[] };
   accounts: AccountView[];
@@ -34,6 +77,9 @@ export function MessageList(p: {
   onMore: () => void;
   onBulk: BulkActions;
   onTag: (tag: string) => void;
+  onContextMenu: (e: React.MouseEvent, m: MessageSummary) => void;
+  guard: <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
+  onAccountsChanged: () => void;
   onCloseTag: () => void;
   onClearFilters: () => void;
 }) {
@@ -129,6 +175,15 @@ export function MessageList(p: {
         </div>
       </header>
 
+      {folder?.specialUse === 'trash' && p.mailbox.accountId && (
+        <TrashBar
+          account={p.accounts.find((a) => a.id === p.mailbox.accountId)}
+          count={p.list.total}
+          guard={p.guard}
+          onChanged={p.onAccountsChanged}
+        />
+      )}
+
       {p.selected.length > 1 && (
         <div className="bulkbar">
           <span>
@@ -163,6 +218,7 @@ export function MessageList(p: {
               key={m.id}
               className={`row ${m.flags.seen ? '' : 'unread'} ${p.activeId === m.id ? 'active' : ''} ${p.selected.includes(m.id) ? 'selected' : ''}`}
               onClick={(e) => click(e, m.id)}
+              onContextMenu={(e) => p.onContextMenu(e, m)}
               role="button"
               tabIndex={-1}
             >

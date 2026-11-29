@@ -205,4 +205,9 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_playbook_history ON playbook_history(kind, entity_id, version);
   `,
+  /* v4: since when a message is in its current folder (automatic emptying of the trash) */ `
+  ALTER TABLE messages ADD COLUMN folder_since TEXT;
+  UPDATE messages SET folder_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
+  CREATE INDEX idx_messages_folder_since ON messages(folder_id, folder_since);
+  `,
 ];

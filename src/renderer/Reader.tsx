@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { PaperclipIcon } from './icons.js';
+import { domainOf, type QuickRuleRequest } from './QuickRule.js';
+import { folderLabels } from './util.js';
 import { api, type AccountView, type FolderView, type MessageSummary, type MessageView } from './api.js';
 import { FOLDER_LABEL, PRIORITY_LABEL, fmtDate, fmtSize, full, hue, initials, who } from './util.js';
 import { Tag, visibleTags } from './Tag.js';
@@ -135,7 +137,16 @@ function AnnotationCard({ m, guard, onSaved }: { m: MessageView; guard: Guard; o
   );
 }
 
-export function Reader(p: { messageId: number | null; selectedCount: number; accounts: AccountView[]; folders: Record<string, FolderView[]>; actions: Actions; guard: Guard; onTag: (tag: string) => void }) {
+export function Reader(p: {
+  messageId: number | null;
+  selectedCount: number;
+  accounts: AccountView[];
+  folders: Record<string, FolderView[]>;
+  actions: Actions;
+  guard: Guard;
+  onTag: (tag: string) => void;
+  onQuickRule: (r: QuickRuleRequest) => void;
+}) {
   const [m, setM] = useState<MessageView | null>(null);
   const [thread, setThread] = useState<MessageSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -220,7 +231,7 @@ export function Reader(p: { messageId: number | null; selectedCount: number; acc
             .filter((f) => f.path !== m.folder)
             .map((f) => (
               <option key={f.path} value={f.path}>
-                {FOLDER_LABEL[f.specialUse ?? ''] ?? f.path}
+                {folderLabels(folders).get(f.path)}
               </option>
             ))}
         </select>
@@ -274,6 +285,21 @@ export function Reader(p: { messageId: number | null; selectedCount: number; acc
             {account?.name} · {FOLDER_LABEL[m.folderSpecialUse ?? ''] ?? m.folder}
           </div>
         </div>
+
+        {m.from && !p.accounts.some((a) => a.email === m.from!.address.toLowerCase()) && (
+          <div className="rule-bar">
+            <span className="muted small">Vše od odesílatele:</span>
+            <button className="chip" onClick={() => p.onQuickRule({ from: m.from!, accountId: m.accountId, scope: 'address', action: 'move', mode: 'once' })} title="Přesunout, smazat nebo označit všechny zprávy od této adresy">
+              od {m.from.address}…
+            </button>
+            <button className="chip" onClick={() => p.onQuickRule({ from: m.from!, accountId: m.accountId, scope: 'domain', action: 'move', mode: 'once' })} title="Přesunout, smazat nebo označit všechny zprávy z této domény">
+              z {domainOf(m.from.address)}…
+            </button>
+            <button className="chip" onClick={() => p.onQuickRule({ from: m.from!, accountId: m.accountId, scope: 'address', action: 'move', mode: 'rule' })} title="Automaticky pro novou poštu">
+              + pravidlo
+            </button>
+          </div>
+        )}
 
         {m.attachments.filter((a) => !a.inline).length > 0 && (
           <div className="attachments">

@@ -1,6 +1,6 @@
 import { ImapFlow, type FetchMessageObject, type MailboxObject } from 'imapflow';
 import type { Store, MessageInsert } from '../store.js';
-import type { Account, Change, Folder, MessageFlags, SyncReport } from '../types.js';
+import type { Account, Change, Folder, MessageFlags, SpecialUse, SyncReport } from '../types.js';
 import {
   attachmentsFromStructure,
   detectSpecialUse,
@@ -25,6 +25,32 @@ export interface SessionDeps {
   /** New messages that arrived in a folder after its first sync (rules engine hook). */
   onNewMessages?: (folder: Folder, ids: number[]) => void;
   log?: (msg: string, extra?: unknown) => void;
+}
+
+/**
+ * One folder per special role (Archive, Junk, ...). A server may have several candidates, e.g. both
+ * "Archive" and "Archiv": the folder the server itself flags (SPECIAL-USE) wins, then the first one in
+ * the server's list; the others keep their own names as ordinary folders.
+ */
+export function assignSpecialUse(
+  list: { path: string; name: string; specialUse?: string; specialUseSource?: string }[],
+): Map<string, SpecialUse> {
+  const candidates = list
+    .map((box, order) => {
+      const use = detectSpecialUse(box.specialUse, box.path, box.name);
+      const fromServer = !!box.specialUse && (box.specialUseSource === 'extension' || box.specialUseSource === 'user');
+      return { path: box.path, use, rank: fromServer ? 0 : 1, order };
+    })
+    .filter((x): x is { path: string; use: SpecialUse; rank: number; order: number } => !!x.use)
+    .sort((a, b) => a.rank - b.rank || a.order - b.order);
+  const taken = new Set<SpecialUse>();
+  const out = new Map<string, SpecialUse>();
+  for (const c of candidates) {
+    if (taken.has(c.use)) continue;
+    taken.add(c.use);
+    out.set(c.path, c.use);
+  }
+  return out;
 }
 
 const chunk = <T>(a: T[], n: number): T[][] => {
@@ -164,17 +190,17 @@ export class AccountSession {
   /** Refresh the folder list from the server; returns folders to sync. */
   async refreshFolders(): Promise<Folder[]> {
     return this.run(async (c) => {
-      const list = await c.list();
+      const list = (await c.list()).filter((box) => !box.flags.has('\\Noselect') && !box.flags.has('\\NonExistent'));
+      const roles = assignSpecialUse(list);
       const seen = new Set<string>();
       for (const box of list) {
-        if (box.flags.has('\\Noselect') || box.flags.has('\\NonExistent')) continue;
         seen.add(box.path);
         const { id, created } = this.store.upsertFolder({
           accountId: this.account.id,
           path: box.path,
           name: box.name,
           delimiter: box.delimiter ?? '/',
-          specialUse: detectSpecialUse(box.specialUse, box.path, box.name),
+          specialUse: roles.get(box.path) ?? null,
           subscribed: box.subscribed,
         });
         if (created) this.emit('folder.added', id, { path: box.path });

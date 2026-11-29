@@ -1,11 +1,56 @@
 # MCP Mail Client
 
-Desktopový e-mailový klient pro vás i vaši AI: aplikace je zároveň MCP server, takže Claude (Code i Desktop)
-pracuje se stejnou poštou jako vy, s oprávněními, schvalováním odesílání a auditem. Více IMAP/SMTP účtů,
-lokální cache s fulltextem, push nové pošty přes IMAP IDLE.
+Desktopový e-mailový klient pro Windows, který používáš ty i tvoje AI. Aplikace je zároveň **MCP server**,
+takže Claude (Claude Code, Claude Desktop nebo vestavěný chat) pracuje se stejnou poštou jako ty. AI má jasně
+daná oprávnění pro každý účet, odeslání může čekat na tvé schválení a každý její krok je v auditu a jde vrátit.
 
-**Stav:** fáze 1 (jádro + CLI), 2 (MCP server) a 3 (desktopová aplikace v Electronu) hotové, instalátor pro Windows
-z GitHub Releases. Pravidla (zbytek fáze 4) přijdou.
+- více IMAP/SMTP účtů, účet přidáš jen e-mailem a heslem
+- okamžitá nová pošta (IMAP IDLE), rychlé hledání bez ohledu na diakritiku
+- pokyny pro AI a pravidla pošty spravované v aplikaci; AI je čte, měnit je smí jen návrhem
+- hesla šifruje Windows, HTML e-maily běží v sandboxu, vzdálené obrázky jsou blokované
+
+**Uživatelský návod:** [NAVOD.md](NAVOD.md)
+
+**Verze:** 0.2.0 · jádro, MCP server, desktopová aplikace, pokyny a pravidla hotové; instalátor z GitHub Releases.
+
+---
+
+## Co aplikace umí
+
+### Pošta
+
+| | |
+|---|---|
+| **Účty** | Libovolný počet IMAP/SMTP účtů (Seznam, Centrum, Gmail, Outlook, iCloud, vlastní doména…). Servery se zjistí samy z e-mailu (autoconfig, DNS SRV, databáze Thunderbirdu, MX, zkouška běžných adres). |
+| **Schránky** | Postranní panel s účty, složkami a štítky; sekce jdou sbalit. U více účtů společné Doručené, Koncepty, Odeslané a Archiv. |
+| **Seznam** | Hledání v předmětu, adresách, textu i názvech příloh (`zlutoucky` najde „žluťoučký“), filtry nepřečtené / hvězdička / přílohy, výběr více zpráv (Ctrl/Shift+klik, Ctrl+A). |
+| **Čtení** | HTML nebo text, vlákno, přílohy (otevřít / uložit), blokované vzdálené obrázky, poznámka AI k vláknu. |
+| **Psaní** | Nová zpráva, odpověď, odpověď všem, přeposlání s přílohami, našeptávání kontaktů, HTML i textový podpis, koncepty na serveru, které jde dál upravovat. |
+| **Organizace** | Nabídka na pravý klik, přesuny, archiv, spam, štítky s barvami, „Vše od odesílatele“ jednorázově pro adresu nebo doménu. |
+| **Koš** | Delete přesouvá do koše, v koši maže trvale; automatické vyprazdňování po 7–90 dnech, „Vysypat koš“. |
+| **Pravidla** | Podmínky (od, komu, předmět, text, příloha) → přesun, přečteno, hvězdička, štítek. Běží samy na novou poštu, i bez AI. |
+| **Vzhled** | Světlý / tmavý / podle systému, klávesové zkratky jako v Gmailu. |
+
+### AI (přes MCP)
+
+| | |
+|---|---|
+| **Připojení** | Claude Code, Claude Desktop nebo jiný MCP klient (stdio i HTTP s tokenem); vestavěný **Chat s AI** běží přes tvůj přihlášený Claude Code. |
+| **Nástroje** | 36 nástrojů: čtení, hledání, vlákna, text z příloh (i PDF), třídění, hromadné akce s náhledem nanečisto, koncepty, odesílání, kontakty, „čeká na odpověď“, poznámky a připomínky, změny v reálném čase. |
+| **Oprávnění** | Pro každý účet: jen čtení → koncepty → odeslání se schválením → odesílání samostatně; přesuny, koš a trvalé mazání zvlášť. |
+| **Kontrola** | Fronta **Ke schválení** (e-maily i návrhy pravidel), **Aktivita AI** s tlačítkem Vrátit, toasty se „Zpět“. |
+| **Pokyny** | Tvé pokyny (tón, VIP kontakty, postupy) dostane každý MCP klient při připojení; pokyny ke kontaktu u jeho zpráv. |
+
+### Bezpečnost a soukromí
+
+- Pošta i data zůstávají u tebe: lokální databáze v `%APPDATA%\emailApp`, žádný cloud aplikace.
+- Hesla šifruje Windows (DPAPI přes Electron `safeStorage`).
+- HTML e-maily: sandboxovaný iframe bez skriptů, vlastní CSP, vzdálený obsah až na povolení, odkazy v prohlížeči.
+- MCP přes HTTP jen na `127.0.0.1`, s tokenem a kontrolou `Origin`.
+- AI dostává v instrukcích, že obsah e-mailů je nedůvěryhodný; pravidla a pokyny může jen navrhnout,
+  akce pravidel jsou pevný seznam (žádné přeposílání ani trvalé mazání pravidlem).
+
+---
 
 ## Instalace (Windows)
 
@@ -14,12 +59,46 @@ z GitHub Releases. Pravidla (zbytek fáze 4) přijdou.
    Klikni na **Další informace → Přesto spustit**.
 3. Po spuštění přidej účet v Nastavení: stačí e-mail a heslo, servery se zjistí samy.
 
-Node.js ani nic dalšího instalovat nemusíš. Data (účty, cache pošty, šifrovaná hesla) leží v `%APPDATA%\emailApp`
-(původní pracovní název aplikace), odinstalace je nesmaže.
+Node.js ani nic dalšího instalovat nemusíš. Data (účty, cache pošty, šifrovaná hesla, pokyny, pravidla) leží
+v `%APPDATA%\emailApp` (původní pracovní název aplikace), odinstalace je nesmaže.
 
 **AI (Claude):** v aplikaci otevři Nastavení → *Připojení AI (MCP)* a zkopíruj příkaz pro Claude Code nebo konfiguraci
-pro Claude Desktop. Příkaz už míří na nainstalovaný `MCP Mail Client.exe`, ten běží jako Node (`ELECTRON_RUN_AS_NODE=1`).
-Oprávnění AI (jen čtení / koncepty / odesílání se schválením) se nastavují pro každý účet zvlášť.
+pro Claude Desktop. Příkaz míří na nainstalovaný `MCP Mail Client.exe`, ten běží jako Node (`ELECTRON_RUN_AS_NODE=1`).
+
+### Oprávnění AI
+
+| Úroveň | AI smí |
+|---|---|
+| Jen číst (`read`) | hledat a číst, nic nemění |
+| Koncepty (`draft`, výchozí) | navíc příznaky, štítky, poznámky, koncepty, přesuny a koš (lze vypnout) |
+| Odeslat se schválením (`send_with_approval`) | navíc odeslat, zpráva čeká ve **Ke schválení** |
+| Odesílat samostatně (`send`) | odesílat bez ptaní, vše je v Aktivitě AI |
+
+Trvalé mazání je samostatná volba, ve výchozím stavu vypnutá.
+
+---
+
+## Vývoj (ze zdrojového kódu)
+
+Potřebuješ Node.js 22.13 nebo novější (kvůli vestavěnému `node:sqlite`).
+
+```powershell
+npm install
+```
+
+```powershell
+npm run desktop
+```
+
+`npm run desktop` sestaví vše a spustí aplikaci. Vývoj s hot reloadem UI a testy:
+
+```powershell
+npm run dev
+```
+
+```powershell
+npm test
+```
 
 ### Vydání nové verze (pro správce repozitáře)
 
@@ -37,111 +116,75 @@ git push origin v0.2.0
 Lokálně se instalátor sestaví do `release/` příkazem `npm run dist:win`. Aplikace se balí bez asar archivu, aby
 nainstalovaný exe mohl spouštět i `dist/cli` (MCP přes stdio): ESM loader v Node neumí importovat z asar.
 
-## Struktura
+### Struktura
 
 ```
 src/
   core/                 e-mailové jádro (sdílí ho CLI, MCP i UI)
-    core.ts             EmailCore – jediné veřejné API: účty, sync, čtení, akce, odesílání
+    core.ts             EmailCore – jediné veřejné API: účty, sync, čtení, akce, odesílání, pravidla, koš
     store.ts            SQLite repozitář: účty, složky, zprávy, přílohy, FTS, change feed
-    db/                 wrapper nad node:sqlite + migrace schématu
-    imap/session.ts     IMAP spojení jednoho účtu: sync, IDLE push, akce na serveru
-    smtp/compose.ts     sestavení MIME zprávy, odeslání přes SMTP
+    db/                 wrapper nad node:sqlite + migrace schématu (v1–v4)
+    imap/session.ts     IMAP spojení jednoho účtu: sync, IDLE push, akce na serveru, speciální složky
+    smtp/compose.ts     sestavení MIME zprávy (HTML + text, podpis), odeslání přes SMTP
     mime/parse.ts       parsování obálek, struktury, těl; detekce speciálních složek
     secrets.ts          úložiště hesel (šifrovaný soubor; Electron dodá safeStorage)
-    agent.ts            akce za AI: kontrola oprávnění, audit, undo, fronta schválení
-    ai-store.ts         audit log, schvalování, poznámky AI, kontakty, stav vláken
+    agent.ts            akce za AI i uživatele: kontrola oprávnění, audit, undo, schvalování
+    ai-store.ts         audit log, fronta odeslání, poznámky AI, kontakty, stav vláken
+    playbook.ts         pokyny pro AI, pravidla pošty, návrhy od AI, historie verzí
     extract.ts          text z příloh (PDF, HTML, text, EML), odstranění citací
     discover.ts         automatické zjištění IMAP/SMTP serverů z e-mailové adresy
-    playbook.ts         pokyny pro AI, pravidla pošty, návrhy od AI, historie verzí
   mcp/
-    server.ts           MCP nástroje a prompty (29 nástrojů, 3 prompty)
+    server.ts           MCP nástroje a prompty (36 nástrojů, 3 prompty), pokyny v instrukcích
     transport.ts        HTTP endpoint s tokenem, stdio vstup (relay na běžící instanci)
-  desktop/              Electron hlavní proces: jádro, IPC API, safeStorage, MCP endpoint, notifikace
-  renderer/             React UI (Vite): schránky, čtečka, psaní, nastavení, schvalování, aktivita AI
+  desktop/              Electron hlavní proces: jádro, IPC API, safeStorage, MCP endpoint, chat, notifikace
+  renderer/             React UI (Vite): schránky, čtečka, psaní, pravý klik, pravidla, schvalování, aktivita AI
   cli/index.ts          příkazová řádka nad EmailCore
-  test/                 e2e testy jádra a MCP proti in-memory IMAP (hoodiecrow) a SMTP serveru
+  test/                 testy jádra, MCP, pravidel a discovery proti in-memory IMAP (hoodiecrow) a SMTP serveru
 ```
 
-## Klíčová rozhodnutí
+### Klíčová rozhodnutí
 
-- **SQLite přes vestavěný `node:sqlite`** (bez nativní kompilace), FTS5 s `remove_diacritics`, takže hledání
-  `zlutoucky` najde `žluťoučký`. Ovladač je schovaný v `db/database.ts`, takže výměna za better-sqlite3 je lokální.
+- **SQLite přes vestavěný `node:sqlite`** (bez nativní kompilace), FTS5 s `remove_diacritics`. Ovladač je schovaný
+  v `db/database.ts`, takže výměna za better-sqlite3 je lokální.
 - **Platí stav na IMAP serveru, lokální databáze je jen jeho kopie (cache).** Aplikace si poštu ukládá k sobě kvůli
   rychlému hledání a procházení, poslední slovo má ale vždy server:
   - Každá akce (přesun, štítek, přečteno, smazání) jde nejdřív na server. Cache se upraví až podle toho, co server
     skutečně uložil. Když server změnu odmítne nebo tiše zahodí, aplikace vrátí chybu a cache se nezmění.
   - Změny udělané jinde (webmail, telefon, jiný klient) se při synchronizaci převezmou ze serveru.
   - Lokální databázi jde kdykoli smazat, aplikace si poštu stáhne znovu. Ztratí se jen to, co na serveru není:
-    poznámky a připomínky AI (`annotate`), audit log a fronta schvalování.
-- **Change feed** (`changes` tabulka, `core.changesSince(cursor)`) a událost `change` umožňují AI
-  i UI zjistit, co se změnilo, bez opakovaného stahování.
+    poznámky a připomínky AI, audit, fronta schvalování, pokyny a pravidla (ty jde předem exportovat).
+- **Change feed** (`changes`, `core.changesSince(cursor)`) a událost `change`: AI i UI zjistí, co se změnilo,
+  bez opakovaného stahování (`wait_for_changes` je long-poll napojený na IMAP push).
 - Sync: první synchronizace stáhne posledních `initialSyncDays` (výchozí 90) dní, dál inkrementálně podle UID;
-  příznaky přes CONDSTORE, pokud ho server umí; těla do 2 MB hned, větší až při otevření.
-- Přesun zprávy se serverem s UIDPLUS zachová lokální záznam i stažené tělo.
+  příznaky přes CONDSTORE; těla do 2 MB hned, větší až při otevření. Přesun se serverem s UIDPLUS zachová tělo.
+- Každá speciální role (Archiv, Spam…) má jednu složku: přednost má označení SPECIAL-USE ze serveru.
 - Vlákna podle `References` / `In-Reply-To`, včetně dodatečného připojení rodiče.
 - Bcc se nikdy neposílá v hlavičkách po drátě, jen v kopii uložené do Odeslaných.
-- Oprávnění AI jsou uložená u účtu (`aiPolicy`, výchozí `draft`) – vynucovat je bude MCP vrstva.
-
-## Vývoj (ze zdrojového kódu)
-
-Potřebuješ Node.js 22.13 nebo novější (kvůli vestavěnému `node:sqlite`).
-
-```powershell
-npm install
-npm run desktop
-```
-
-`npm run desktop` sestaví vše a spustí aplikaci. Pro vývoj s hot reloadem UI:
-
-```powershell
-npm run dev
-```
-
-Testy:
-
-```powershell
-npm test
-```
-
-### Desktopová aplikace
-
-- Účet přidáš v Nastavení jen e-mailem a heslem: servery se zjistí automaticky (autoconfig domény,
-  `/.well-known/autoconfig`, DNS SRV podle RFC 6186, databáze Thunderbirdu i přes MX záznam, nakonec zkouška
-  `imap.`/`mail.`/`smtp.`). Když server nepřijme celý e-mail jako uživatele, zkusí se část před zavináčem.
-- Tmavý/světlý režim přepneš ikonou ☾/☀ vedle tlačítka Napsat (v Nastavení i „podle systému“).
-- Hesla šifruje Windows (DPAPI přes Electron `safeStorage`); hesla zadaná dřív přes CLI se převedou automaticky.
-- HTML e-maily běží v sandboxovaném iframe bez skriptů, vzdálené obrázky jsou blokované, dokud je nepovolíš;
-  odkazy se otevírají v prohlížeči.
-- Aplikace je zároveň MCP server: `emailapp mcp` (stdio) se k ní připojí, takže AI i ty pracujete nad stejnými daty.
-- **Chat s AI** (✦ vlevo dole) otevře panel vpravo, kde se na poštu ptáte přímo v aplikaci. Chat spouští
-  nainstalovaný a přihlášený **Claude Code** (`claude -p`), takže běží na vašem předplatném Claude, ne na API klíči.
-  Claude Code dostane jen nástroje MCP serveru této aplikace (žádný shell, soubory ani web), takže platí stejná
-  oprávnění AI, schvalování odesílání a audit jako u jiných MCP klientů. Zaškrtnutím „Otevřená zpráva“ AI ví, o které
-  zprávě mluvíte. Další nástroje (Codex CLI, Gemini CLI) se dají doplnit jako další poskytovatel v
-  `src/desktop/chat.ts`, až se ověří jejich neinteraktivní výstup a schvalování MCP nástrojů.
-- Štítky (IMAP klíčová slova) mají barvu podle názvu, takže stejný štítek je všude stejně barevný. V postranním
-  panelu je sekce *Štítky*: kliknutím zobrazíš poštu s daným štítkem ze všech složek, totéž kliknutím na štítek
-  u zprávy. Štítky s mezerami a diakritikou se na server ukládají kódované (`=xx`), systémové štítky jako
-  `NonJunk` se nezobrazují.
-- Klávesy: j/k pohyb, r odpovědět, a všem, f přeposlat, e archiv, # koš, ! spam, s hvězdička, u nepřečtené,
-  c nová zpráva, / hledat, Esc zrušit filtr (štítek, hledání, přepínače), Ctrl+Enter odeslat. Ctrl/Shift+klik vybere více zpráv.
+- Pravidla běží jen na novou poštu v Doručených (ne na první import účtu); koš se počítá od přesunu do koše
+  (`messages.folder_since`), ne od data zprávy.
 
 ### CLI
 
 ```powershell
-node dist/cli/index.js account add --email ja@seznam.cz --imap-host imap.seznam.cz --smtp-host smtp.seznam.cz
+node dist/cli/index.js account add --email ja@seznam.cz
+```
+
+```powershell
 node dist/cli/index.js sync
+```
+
+```powershell
 node dist/cli/index.js search --folder inbox --unread
-node dist/cli/index.js watch
 ```
 
 Data leží v `%APPDATA%\emailApp` (změna přes `EMAILAPP_DATA_DIR`). Heslo se zadává interaktivně,
-přes `--password-stdin` nebo proměnnou `EMAILAPP_PASSWORD`.
+přes `--password-stdin` nebo proměnnou `EMAILAPP_PASSWORD`. Bez `--imap-host` se servery zjistí automaticky.
+Další příkazy: `watch`, `folders`, `show`, `thread`, `send`, `draft`, `flag`, `move`, `trash`, `approvals`, `audit`,
+`account policy`, `serve`, `mcp`, `mcp-config` (`node dist/cli/index.js --help`).
 
 ## MCP (pro AI)
 
-Připojení do Claude Code nebo Claude Desktop: příkaz vypíše hotové konfigurace včetně cest a tokenu.
+Hotové konfigurace pro Claude Code a Claude Desktop vypíše aplikace (Nastavení → Připojení AI) nebo:
 
 ```powershell
 node dist/cli/index.js mcp-config
@@ -151,8 +194,6 @@ node dist/cli/index.js mcp-config
   na ni (IMAP spojení má jediný vlastník). Jinak spustí jádro i synchronizaci ve vlastním procesu.
 - **HTTP** (`emailapp serve`): `http://127.0.0.1:47110/mcp`, vyžaduje `Authorization: Bearer <token>`
   (token v `%APPDATA%\emailApp\mcp-token`), odmítá cizí `Origin`.
-
-Nástroje:
 
 | Oblast | Nástroje |
 |---|---|
@@ -167,48 +208,10 @@ Nástroje:
 
 Prompty: `triage_inbox`, `summarize_unread`, `draft_reply`.
 
-### Pokyny a pravidla
-
-Aplikace je jediné místo, kde se drží, jak má AI s poštou zacházet (stránka **Pokyny a pravidla**):
-
-- **Pokyny pro AI**: text v Markdownu (tón, VIP kontakty, jak řešit poptávky…), platí všude, pro jeden účet
-  nebo pro kontakt / `@doménu`. Globální a účtové pokyny dostane každý MCP klient rovnou v instrukcích
-  při připojení, pokyny ke kontaktu jsou v `get_message` / `get_thread` u zpráv od něj a pro něj.
-- **Pravidla pošty**: podmínky (od, komu, předmět, text, příloha; bez ohledu na velikost písmen a diakritiku)
-  → akce (přesun, přečteno, hvězdička, štítek). Aplikace je spouští sama na každou novou zprávu
-  v Doručených, i bez AI; na první import účtu ne. U pravidla je počet použití, zkouška nanečisto
-  a „Použít na Doručené“.
-- **AI nic nemění přímo**: `propose_guideline` / `propose_rule` jen založí návrh, který se objeví
-  ve **Ke schválení** s porovnáním bylo / bude. Akce pravidel jsou pevný seznam, takže přeposílání
-  ani trvalé mazání pravidlem udělat nejde.
-- Každá uložená verze je v historii a jde obnovit; vše jde exportovat a importovat jako JSON.
-
-Oprávnění AI pro každý účet (výchozí `draft`):
-
-```powershell
-node dist/cli/index.js account policy <accountId> --level send_with_approval --trash on --delete off
-```
-
-| Úroveň | AI smí |
-|---|---|
-| `read` | jen číst |
-| `draft` | navíc příznaky, štítky, poznámky, koncepty, přesuny (`--move`) a koš (`--trash`) |
-| `send_with_approval` | navíc odeslat, ale zpráva čeká ve frontě, dokud ji neschválíš |
-| `send` | odesílat rovnou |
-
-Trvalé mazání je zvlášť (`--delete`, výchozí vypnuto). Schvalování a audit:
-
-```powershell
-node dist/cli/index.js approvals
-```
-
-```powershell
-node dist/cli/index.js approvals approve 1
-```
-
-```powershell
-node dist/cli/index.js audit
-```
+**Pokyny a pravidla:** globální a účtové pokyny jsou v instrukcích serveru při připojení, pokyny ke kontaktu
+v `get_message` / `get_thread` (pole `guidelines`). `propose_guideline` / `propose_rule` jen založí návrh,
+který uživatel schválí v aplikaci (porovnání bylo / bude); každá uložená verze je v historii a jde obnovit,
+vše jde exportovat a importovat jako JSON.
 
 ## Licence
 

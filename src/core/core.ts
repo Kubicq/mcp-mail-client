@@ -14,6 +14,7 @@ import { FileSecretStore, secretKey, type SecretStore } from './secrets.js';
 import { buildRaw, extractSignatureHtml, plainSignature, smtpSend, smtpVerify } from './smtp/compose.js';
 import type {
   Account,
+  MessageSummary,
   AccountSettings,
   AiPolicy,
   Change,
@@ -275,9 +276,52 @@ export class EmailCore extends EventEmitter<CoreEvents> {
   /** Start background sync (IDLE + interval) for all enabled accounts. */
   startSync(): void {
     for (const a of this.listAccounts()) if (a.syncEnabled) this.session(a.id).startWatching();
+    // Empty old trash: shortly after start (first sync done), then every hour.
+    if (!this.trashTimer) {
+      const run = () => void this.purgeTrash().catch((e) => this.log('trash purge failed', (e as Error).message));
+      this.trashFirstRun = setTimeout(run, 60_000);
+      this.trashFirstRun.unref?.();
+      this.trashTimer = setInterval(run, 60 * 60_000);
+      this.trashTimer.unref?.();
+    }
+  }
+
+  private trashTimer: NodeJS.Timeout | null = null;
+  private trashFirstRun: NodeJS.Timeout | null = null;
+
+  /**
+   * Permanently delete messages that have been in an account's Trash longer than its
+   * `trashRetentionDays` (counted from when they entered the Trash, not from their date).
+   */
+  async purgeTrash(accountId?: string): Promise<{ accountId: string; deleted: number }[]> {
+    const out: { accountId: string; deleted: number }[] = [];
+    for (const a of this.listAccounts()) {
+      if (accountId && a.id !== accountId) continue;
+      const days = a.settings.trashRetentionDays ?? 0;
+      if (days <= 0) continue;
+      const trash = this.store.getFolder(a.id, 'trash');
+      if (!trash) continue;
+      const ids = this.store.idsInFolderSince(trash.id, new Date(Date.now() - days * 86400_000).toISOString());
+      if (!ids.length) continue;
+      await new Agent(this, 'user', `automatické mazání koše (${days} dní)`).deletePermanently(ids);
+      out.push({ accountId: a.id, deleted: ids.length });
+    }
+    return out;
+  }
+
+  /** "Vysypat koš": permanently delete everything in an account's Trash. */
+  async emptyTrash(accountId: string): Promise<number> {
+    const trash = this.store.getFolder(accountId, 'trash');
+    if (!trash) throw new Error('Účet nemá složku Koš');
+    const ids = this.store.idsInFolderSince(trash.id);
+    if (ids.length) await new Agent(this, 'user', 'vysypání koše').deletePermanently(ids);
+    return ids.length;
   }
 
   async close(): Promise<void> {
+    if (this.trashTimer) clearInterval(this.trashTimer);
+    if (this.trashFirstRun) clearTimeout(this.trashFirstRun);
+    this.trashTimer = this.trashFirstRun = null;
     await Promise.all([...this.sessions.values()].map((s) => s.close()));
     this.sessions.clear();
     this.store.db.close();
@@ -655,5 +699,28 @@ export class EmailCore extends EventEmitter<CoreEvents> {
       { onlyRuleId: ruleId },
     );
   }
-}
 
+  /**
+   * Messages from one address or a whole domain ("@firma.cz"), for one-time bulk actions.
+   * where "inbox" = the inbox only; "all" = every folder except Sent, Drafts and Trash.
+   */
+  findFromSender(q: { value: string; scope: 'address' | 'domain'; accountId?: string | null; where: 'inbox' | 'all' }) {
+    const value = q.value.trim().toLowerCase();
+    const matches = (addr: string) => (q.scope === 'address' ? addr === value : addr.endsWith(value));
+    const found: MessageSummary[] = [];
+    for (let offset = 0; offset < 20_000; offset += 500) {
+      const page = this.store.search({ accountId: q.accountId ?? undefined, folder: q.where === 'inbox' ? 'inbox' : undefined, from: value, limit: 500, offset });
+      for (const m of page.messages) {
+        if (!m.from || !matches(m.from.address.toLowerCase())) continue;
+        if (q.where === 'all' && ['sent', 'drafts', 'trash'].includes(m.folderSpecialUse ?? '')) continue;
+        found.push(m);
+      }
+      if (page.messages.length < 500) break;
+    }
+    return {
+      count: found.length,
+      ids: found.map((m) => m.id),
+      sample: found.slice(0, 8).map((m) => ({ id: m.id, date: m.date, subject: m.subject, folder: m.folder })),
+    };
+  }
+}

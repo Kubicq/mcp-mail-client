@@ -146,3 +146,49 @@ test('MCP: guidelines reach the AI; changes only as proposals the user approves'
   assert.deepEqual((await call('list_proposals')).map((p: { status: string }) => p.status).sort(), ['approved', 'rejected']);
   await client.close();
 });
+
+test('one folder per special role: server flag wins, otherwise the first listed', async () => {
+  const { assignSpecialUse } = await import('../core/imap/session.js');
+  const flagged = assignSpecialUse([
+    { path: 'Archiv', name: 'Archiv' },
+    { path: 'Archive', name: 'Archive', specialUse: '\Archive', specialUseSource: 'extension' },
+    { path: 'Junk', name: 'Junk', specialUse: '\Junk', specialUseSource: 'name' },
+    { path: 'Nevyžádaná pošta', name: 'Nevyžádaná pošta' },
+    { path: 'INBOX', name: 'INBOX' },
+  ]);
+  assert.equal(flagged.get('Archive'), 'archive');
+  assert.equal(flagged.get('Archiv'), undefined);
+  assert.equal(flagged.get('Junk'), 'junk');
+  assert.equal(flagged.get('Nevyžádaná pošta'), undefined);
+  assert.equal(flagged.get('INBOX'), 'inbox');
+});
+
+test('find all messages from an address or a domain (one-time bulk actions)', () => {
+  const byAddress = fx.core.findFromSender({ value: 'jana@firma.cz', scope: 'address', where: 'all' });
+  assert.equal(byAddress.count, 1);
+  const byDomain = fx.core.findFromSender({ value: '@firma.cz', scope: 'domain', where: 'inbox' });
+  assert.equal(byDomain.count, 1);
+  assert.equal(fx.core.findFromSender({ value: '@irma.cz', scope: 'domain', where: 'all' }).count, 0);
+});
+
+test('trash retention: only messages longer in the Trash than N days are deleted', async () => {
+  const core = fx.core;
+  await fx.inject(msg({ id: 't-old@x.cz', from: 'a@x.cz', subject: 'Do koše starý', body: 'x', date: new Date().toUTCString() }));
+  await fx.inject(msg({ id: 't-new@x.cz', from: 'a@x.cz', subject: 'Do koše nový', body: 'x', date: new Date().toUTCString() }));
+  await core.sync();
+  const ids = core.search({ subject: 'Do koše' }).messages.map((m) => m.id);
+  await core.trash(ids);
+  const old = core.search({ folder: 'trash', subject: 'starý' }).messages[0]!;
+  // Pretend it went to the Trash 10 days ago.
+  core.store.db.run('UPDATE messages SET folder_since = ? WHERE id = ?', [new Date(Date.now() - 10 * 86400_000).toISOString(), old.id]);
+
+  assert.deepEqual(await core.purgeTrash(), [], 'off by default');
+  await core.updateAccount(fx.account.id, { settings: { trashRetentionDays: 7 } });
+  const r = await core.purgeTrash();
+  assert.deepEqual(r, [{ accountId: fx.account.id, deleted: 1 }]);
+  assert.deepEqual(core.search({ folder: 'trash' }).messages.map((m) => m.subject), ['Do koše nový']);
+  assert.ok(core.ai.listAudit({ limit: 5 }).some((e) => e.client.includes('automatické mazání koše') && e.action === 'delete_permanently'));
+
+  assert.equal(await core.emptyTrash(fx.account.id), 1);
+  assert.equal(core.search({ folder: 'trash' }).total, 0);
+});
