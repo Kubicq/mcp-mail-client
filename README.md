@@ -66,7 +66,13 @@ src/
 
 - **SQLite přes vestavěný `node:sqlite`** (bez nativní kompilace), FTS5 s `remove_diacritics`, takže hledání
   `zlutoucky` najde `žluťoučký`. Ovladač je schovaný v `db/database.ts`, takže výměna za better-sqlite3 je lokální.
-- **IMAP server je zdroj pravdy**, databáze je cache. Každá akce jde nejdřív na server, pak do cache.
+- **Platí stav na IMAP serveru, lokální databáze je jen jeho kopie (cache).** Aplikace si poštu ukládá k sobě kvůli
+  rychlému hledání a procházení, poslední slovo má ale vždy server:
+  - Každá akce (přesun, štítek, přečteno, smazání) jde nejdřív na server. Cache se upraví až podle toho, co server
+    skutečně uložil. Když server změnu odmítne nebo tiše zahodí, aplikace vrátí chybu a cache se nezmění.
+  - Změny udělané jinde (webmail, telefon, jiný klient) se při synchronizaci převezmou ze serveru.
+  - Lokální databázi jde kdykoli smazat, aplikace si poštu stáhne znovu. Ztratí se jen to, co na serveru není:
+    poznámky a připomínky AI (`annotate`), audit log a fronta schvalování.
 - **Change feed** (`changes` tabulka, `core.changesSince(cursor)`) a událost `change` umožňují AI
   i UI zjistit, co se změnilo, bez opakovaného stahování.
 - Sync: první synchronizace stáhne posledních `initialSyncDays` (výchozí 90) dní, dál inkrementálně podle UID;
