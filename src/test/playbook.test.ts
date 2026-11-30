@@ -192,3 +192,20 @@ test('trash retention: only messages longer in the Trash than N days are deleted
   assert.equal(await core.emptyTrash(fx.account.id), 1);
   assert.equal(core.search({ folder: 'trash' }).total, 0);
 });
+
+test('habits: the user moving inbox mail is recorded; moving it back cancels it', async () => {
+  const core = fx.core;
+  await fx.inject(msg({ id: 'h1@shop.cz', from: 'Shop <news@shop.cz>', subject: 'Sleva', body: 'x', date: new Date().toUTCString() }));
+  await core.sync();
+  const id = core.search({ subject: 'Sleva' }).messages[0]!.id;
+  const before = core.habits.stats().actions;
+  let done = core.noteUserAction([id], { move: 'trash' });
+  await core.trash([id]);
+  done();
+  assert.equal(core.habits.stats().actions, before + 1);
+  // Restoring from the trash: the action was a mistake.
+  done = core.noteUserAction([id], { move: 'inbox' });
+  await core.move([id], 'inbox');
+  done();
+  assert.equal(core.habits.stats().actions, before);
+});

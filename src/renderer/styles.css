@@ -1477,3 +1477,12 @@ select.inline {
   width: auto;
   padding: 4px 6px;
 }
+.habits h3 .pill {
+  vertical-align: middle;
+}
+.habit {
+  border-left: 3px solid var(--accent);
+}
+.habit .card-head > div:first-child {
+  min-width: 0;
+}

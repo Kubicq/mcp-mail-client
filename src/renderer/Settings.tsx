@@ -569,6 +569,54 @@ function AppearanceCard() {
   );
 }
 
+/** Habit log: what the user does with inbox mail, from which rules are suggested. Local only. */
+function HabitsCard({ guard }: { guard: Guard }) {
+  const [st, setSt] = useState<Awaited<ReturnType<typeof api.habitStats>> | null>(null);
+  const load = () => void api.habitStats().then(setSt);
+  useEffect(load, []);
+  if (!st) return null;
+  const set = async (patch: { enabled?: boolean; retentionDays?: number }) => {
+    if (await guard(api.habitSettings(patch), 'Uloženo')) load();
+  };
+  return (
+    <div className="card">
+      <h2>Návrhy pravidel z tvých akcí</h2>
+      <label className="check">
+        <input type="checkbox" checked={st.settings.enabled} onChange={(e) => void set({ enabled: e.target.checked })} />
+        Všímat si, co dělám se zprávami v Doručených (přesun, smazání, hvězdička), a navrhovat podle toho pravidla
+      </label>
+      <label className="field">
+        <span>Pamatovat si akce</span>
+        <select className="inline" value={st.settings.retentionDays} onChange={(e) => void set({ retentionDays: Number(e.target.value) })}>
+          {[30, 90, 180, 365].map((d) => (
+            <option key={d} value={d}>
+              {d} dní
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="hint">
+        Deník zůstává jen v tomto počítači a nikam se neposílá. Návrhy najdeš v Pokyny a pravidla → Pravidla pošty; pravidlo vznikne, až když ho potvrdíš.
+        {st.actions ? ` Zaznamenáno ${st.actions} akcí od ${new Date(st.since!).toLocaleDateString('cs-CZ')}.` : ' Zatím nic zaznamenáno.'}
+      </p>
+      <div className="actions wrap">
+        <button
+          disabled={!st.actions}
+          onClick={async () => {
+            if (!confirm('Smazat celý deník akcí? Návrhy podle tvých akcí se začnou učit znovu.')) return;
+            if ((await guard(api.clearHabits(), 'Deník smazán')) !== undefined) load();
+          }}
+        >
+          Smazat deník
+        </button>
+        <button disabled={!st.dismissed} onClick={async () => (await guard(api.resetDismissedHabits(), 'Odmítnuté návrhy se zase mohou zobrazit')) !== undefined && load()}>
+          Znovu ukazovat odmítnuté návrhy{st.dismissed ? ` (${st.dismissed})` : ''}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function Settings(p: { accounts: AccountView[]; onChanged: () => void; guard: Guard; notify: (t: string) => void }) {
   const [editing, setEditing] = useState<AccountView | 'new' | null>(p.accounts.length ? null : 'new');
   const done = () => {
@@ -603,6 +651,7 @@ export function Settings(p: { accounts: AccountView[]; onChanged: () => void; gu
       {editing && <AccountEditor key={editing === 'new' ? 'new' : editing.id} account={editing === 'new' ? null : editing} onDone={done} guard={p.guard} notifyAdded={p.notify} />}
       <McpCard guard={p.guard} />
       <AppearanceCard />
+      <HabitsCard guard={p.guard} />
       <AboutCard guard={p.guard} />
     </section>
   );

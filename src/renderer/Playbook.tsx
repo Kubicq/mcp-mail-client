@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, onChange, type AccountView, type FolderView } from './api.js';
 import type { Guideline, GuidelineInput, GuidelineScope, HistoryEntry, Rule, RuleAction, RuleCondition, RuleInput } from '../core/playbook.js';
-import { FOLDER_LABEL, fmtDate } from './util.js';
+import type { HabitSuggestion } from '../core/habits.js';
+import { FOLDER_LABEL, fmtDate, folderLabels } from './util.js';
 import { FolderSelect } from './FolderSelect.js';
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
@@ -238,9 +239,26 @@ function DryRun({ result }: { result: Awaited<ReturnType<typeof api.testRule>> |
   );
 }
 
-function RuleEditor({ initial, accounts, folders, guard, onDone }: { initial: Rule | null; accounts: AccountView[]; folders: Record<string, FolderView[]>; guard: Guard; onDone: () => void }) {
+function RuleEditor({
+  initial,
+  draft,
+  accounts,
+  folders,
+  guard,
+  onDone,
+}: {
+  initial: Rule | null;
+  /** Prefilled new rule (e.g. from a suggestion). */
+  draft?: RuleInput;
+  accounts: AccountView[];
+  folders: Record<string, FolderView[]>;
+  guard: Guard;
+  onDone: (created?: Rule) => void;
+}) {
   const [f, setF] = useState<RuleInput>(
-    initial ? { name: initial.name, accountId: initial.accountId, match: initial.match, conditions: initial.conditions, actions: initial.actions, stop: initial.stop, enabled: initial.enabled } : emptyRule(),
+    initial
+      ? { name: initial.name, accountId: initial.accountId, match: initial.match, conditions: initial.conditions, actions: initial.actions, stop: initial.stop, enabled: initial.enabled }
+      : (draft ?? emptyRule()),
   );
   const [dry, setDry] = useState<Awaited<ReturnType<typeof api.testRule>> | null>(null);
   const setCond = (i: number, c: Partial<RuleCondition>) => setF({ ...f, conditions: f.conditions.map((x, j) => (j === i ? { ...x, ...c } : x)) });
@@ -252,7 +270,7 @@ function RuleEditor({ initial, accounts, folders, guard, onDone }: { initial: Ru
 
   const save = async () => {
     const r = initial ? await guard(api.updateRule(initial.id, f), 'Pravidlo uloženo') : await guard(api.createRule(f), 'Pravidlo přidáno');
-    if (r) onDone();
+    if (r) onDone(initial ? undefined : r);
   };
 
   return (
@@ -369,7 +387,7 @@ function RuleEditor({ initial, accounts, folders, guard, onDone }: { initial: Ru
           {initial ? 'Uložit' : 'Přidat pravidlo'}
         </button>
         <button onClick={async () => setDry((await guard(api.testRule(f))) ?? null)}>Vyzkoušet nanečisto</button>
-        <button onClick={onDone}>Zrušit</button>
+        <button onClick={() => onDone()}>Zrušit</button>
       </div>
     </div>
   );
@@ -390,6 +408,7 @@ function Rules({ accounts, folders, guard }: { accounts: AccountView[]; folders:
           </button>
         )}
       </div>
+      <Habits accounts={accounts} folders={folders} guard={guard} onCreated={reload} />
       {editing === 'new' && <RuleEditor initial={null} accounts={accounts} folders={folders} guard={guard} onDone={() => (setEditing(null), reload())} />}
       {!items.length && !editing && <div className="card muted">Zatím žádná pravidla.</div>}
       {items.map((r) => {
@@ -441,10 +460,119 @@ function Rules({ accounts, folders, guard }: { accounts: AccountView[]; folders:
   );
 }
 
+// ------------------------------------------------------------------ habits
+
+/** "skončilo v koši", "je ve složce Faktury", … (the count before it is always 5 or more) */
+function whereText(s: HabitSuggestion, label: (path: string) => string) {
+  const verb = s.source === 'actions' ? 'skončilo' : 'je';
+  if (s.target === 'flag') return 'dostalo hvězdičku';
+  if (s.target === 'trash') return `${verb} v koši`;
+  if (s.target === 'archive') return `${verb} v archivu`;
+  if (s.target === 'junk') return `${verb} v nevyžádané poště`;
+  return `${verb} ve složce ${label(s.target.folder)}`;
+}
+
+function thenText(s: HabitSuggestion, label: (path: string) => string) {
+  if (s.target === 'flag') return 'označovat hvězdičkou';
+  if (s.target === 'trash') return 'mazat (do koše)';
+  if (s.target === 'archive') return 'archivovat';
+  if (s.target === 'junk') return 'přesouvat do nevyžádané pošty';
+  return `přesouvat do složky ${label(s.target.folder)}`;
+}
+
+/**
+ * Rules suggested from what the user does with inbox mail (and where senders' mail already is).
+ * Nothing happens until the user creates the rule; "Nenavrhovat" hides the pattern for good.
+ */
+function Habits({ accounts, folders, guard, onCreated }: { accounts: AccountView[]; folders: Record<string, FolderView[]>; guard: Guard; onCreated: () => void }) {
+  const [items, reload] = useLive<HabitSuggestion[]>(useCallback(() => api.habitSuggestions(), []), []);
+  const [stats, setStats] = useState<Awaited<ReturnType<typeof api.habitStats>> | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  useEffect(() => void api.habitStats().then(setStats), [items]);
+  const labels = useMemo(() => new Map(Object.entries(folders).map(([id, f]) => [id, folderLabels(f)])), [folders]);
+  const label = (s: HabitSuggestion) => (path: string) => labels.get(s.accountId)?.get(path) ?? path.split(/[./]/).pop() ?? path;
+  const multi = accounts.length > 1;
+
+  const created = async (rule: Rule) => {
+    setEditing(null);
+    reload();
+    onCreated();
+    const t = await guard(api.testRule(rule));
+    if (t?.matched && confirm(`Pravidlo „${rule.name}“ odpovídá ${t.matched} ${t.matched === 1 ? 'zprávě' : 'zprávám'}, které už jsou v Doručených. Použít ho na ně hned?`)) {
+      const r = await guard(api.runRuleOnInbox(rule.id), 'Pravidlo použito na Doručené');
+      if (r) onCreated();
+    }
+  };
+
+  if (!stats || (!stats.settings.enabled && !items.length)) return null;
+  const shown = all ? items : items.slice(0, 4);
+  return (
+    <div className="habits">
+      <h3>Návrhy z tvého chování {items.length > 0 && <span className="pill">{items.length}</span>}</h3>
+      {!items.length && (
+        <div className="card muted small">
+          Zatím žádné návrhy. Aplikace si všímá, co děláš se zprávami v Doručených (přesun do složky, smazání, hvězdička). Když se u jednoho odesílatele stejná věc
+          zopakuje aspoň 5×, objeví se tu návrh pravidla.{stats.actions ? ` Zatím zaznamenáno akcí: ${stats.actions}.` : ''}
+        </div>
+      )}
+      {shown.map((s) => {
+        const l = label(s);
+        const acc = multi ? accounts.find((a) => a.id === s.accountId)?.name : null;
+        return (
+          <div key={s.key} className="card pb-item habit">
+            <div className="card-head">
+              <div>
+                <strong>
+                  {s.scope === 'domain' ? `Z domény ${s.value}` : `Od ${s.value}`} → {thenText(s, l)}
+                </strong>
+                <span className="pill">{s.source === 'actions' ? 'podle tvých akcí' : 'podle obsahu složek'}</span>
+                {acc && <span className="pill">{acc}</span>}
+                <div className="small">
+                  {s.count} z {s.total} zpráv {s.scope === 'domain' ? `(${s.senders} odesílatelů) ` : ''}
+                  {whereText(s, l)}
+                  {s.source === 'actions' && s.target !== 'flag' && s.unopened > 0 ? `, ${s.unopened === s.count ? 'všechny' : `z toho ${s.unopened}`} bez otevření` : ''}
+                  {s.source === 'actions' ? ` · naposledy ${fmtDate(s.lastAt, true)}` : ''}
+                </div>
+                {s.samples.length > 0 && <div className="muted small ellipsis">Např.: {s.samples.join(' · ')}</div>}
+              </div>
+              <div className="actions wrap">
+                <button
+                  className="primary"
+                  onClick={async () => {
+                    const r = await guard(api.createRule(s.rule), 'Pravidlo přidáno');
+                    if (r) await created(r);
+                  }}
+                >
+                  Vytvořit pravidlo
+                </button>
+                <button onClick={() => setEditing(editing === s.key ? null : s.key)}>Upravit…</button>
+                <button className="link" title="Tento návrh už neukazovat" onClick={async () => (await guard(api.dismissHabit(s.key))) !== undefined && reload()}>
+                  Nenavrhovat
+                </button>
+              </div>
+            </div>
+            {editing === s.key && (
+              <RuleEditor initial={null} draft={s.rule} accounts={accounts} folders={folders} guard={guard} onDone={(r) => (r ? void created(r) : setEditing(null))} />
+            )}
+          </div>
+        );
+      })}
+      {items.length > 4 && (
+        <button className="link" onClick={() => setAll(!all)}>
+          {all ? 'Zobrazit méně' : `Zobrazit všechny návrhy (${items.length})`}
+        </button>
+      )}
+      <h3>Tvoje pravidla</h3>
+    </div>
+  );
+}
+
 // --------------------------------------------------------------------- page
 
 export function Playbook({ accounts, folders, guard }: { accounts: AccountView[]; folders: Record<string, FolderView[]>; guard: Guard }) {
   const [tab, setTab] = useState<'guidelines' | 'rules'>('guidelines');
+  const [suggested] = useLive<number>(useCallback(() => api.habitSuggestions().then((s) => s.length), []), 0);
   return (
     <section className="page">
       <div className="card-head">
@@ -467,7 +595,7 @@ export function Playbook({ accounts, folders, guard }: { accounts: AccountView[]
           Pokyny pro AI
         </button>
         <button className={`chip ${tab === 'rules' ? 'on' : ''}`} onClick={() => setTab('rules')}>
-          Pravidla pošty
+          Pravidla pošty{suggested > 0 && <span className="pill" title="Návrhy pravidel z tvého chování">{suggested} {suggested === 1 ? 'návrh' : suggested < 5 ? 'návrhy' : 'návrhů'}</span>}
         </button>
       </div>
       {tab === 'guidelines' ? <Guidelines accounts={accounts} guard={guard} /> : <Rules accounts={accounts} folders={folders} guard={guard} />}

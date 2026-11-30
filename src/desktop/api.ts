@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { Agent, decide, decideApproval, decideProposal } from '../core/agent.js';
 import type { Guideline, GuidelineInput, ProposalStatus, Rule, RuleInput } from '../core/playbook.js';
 import type { EmailCore, FlagChange } from '../core/core.js';
+import type { HabitSettings } from '../core/habits.js';
 import type { AnnotationPatch, ApprovalStatus } from '../core/ai-store.js';
 import type { Account, AccountSettings, AiPolicy, NewAccountInput, SearchQuery, SendInput } from '../core/types.js';
 import { mcpToken } from '../mcp/transport.js';
@@ -82,9 +83,25 @@ export function createApi(
     contacts: (query: string) => core.ai.contacts({ query, limit: 8 }),
 
     // actions
-    setFlags: (ids: number[], change: FlagChange) => user.setFlags(ids, change),
-    move: (ids: number[], destination: string) => user.move(ids, destination),
-    deletePermanently: (ids: number[]) => user.deletePermanently(ids),
+    // Each also lands in the habit log (core.noteUserAction), from which rules are suggested.
+    setFlags: async (ids: number[], change: FlagChange) => {
+      const done = core.noteUserAction(ids, { flagged: change.flagged });
+      const r = await user.setFlags(ids, change);
+      done();
+      return r;
+    },
+    move: async (ids: number[], destination: string) => {
+      const done = core.noteUserAction(ids, { move: destination });
+      const r = await user.move(ids, destination);
+      done();
+      return r;
+    },
+    deletePermanently: async (ids: number[]) => {
+      const done = core.noteUserAction(ids, { deleted: true });
+      const r = await user.deletePermanently(ids);
+      done();
+      return r;
+    },
     emptyTrash: (accountId: string) => core.emptyTrash(accountId),
     purgeTrash: (accountId?: string) => core.purgeTrash(accountId),
     annotate: (messageId: number, scope: 'message' | 'thread', patch: AnnotationPatch) => user.annotate(messageId, scope, patch),
@@ -199,6 +216,17 @@ export function createApi(
       core.playbookChanged(kind, out.id);
       return out;
     },
+    // habits: rules suggested from what the user does with inbox mail
+    habitSuggestions: () => core.habitSuggestions(),
+    habitStats: () => ({ ...core.habits.stats(), settings: core.habits.settings() }),
+    habitSettings: (patch: Partial<HabitSettings>) => {
+      const s = core.habits.updateSettings(patch);
+      core.habits.purge();
+      return s;
+    },
+    dismissHabit: (key: string) => core.habits.dismiss(key),
+    resetDismissedHabits: () => core.habits.resetDismissed(),
+    clearHabits: () => core.habits.clear(),
     proposals: (status?: ProposalStatus) => core.playbook.listProposals(status, 100),
     decideProposal: (id: number, approve: boolean) => decideProposal(core, id, approve),
     exportPlaybook: async () => {

@@ -158,6 +158,23 @@ Pravidla aplikace provádí sama na každou **novou** zprávu v Doručených, i 
 - U pravidla vidíš, kolikrát se použilo a kdy naposledy. Každou verzi najdeš v **Historii** a můžeš ji obnovit.
 - **Exportovat / Importovat** uloží pokyny i pravidla do souboru JSON (záloha, přenos na jiný počítač).
 
+### Návrhy z tvého chování
+
+Aplikace si všímá, co děláš se zprávami v Doručených: přesun do složky, smazání, hvězdička. Když se
+u jednoho odesílatele (nebo u více adres z jedné firemní domény) stejná věc zopakuje aspoň 5× a
+skoro vždy stejně, objeví se nahoře v **Pravidla pošty** návrh pravidla, např. *„Od news@shop.cz →
+mazat (do koše) · 6 z 6 zpráv skončilo v koši, z toho 5 bez otevření“*.
+
+- **Vytvořit pravidlo** ho rovnou založí (a nabídne použít ho i na to, co už v Doručených je),
+  **Upravit…** ho otevře v editoru, **Nenavrhovat** návrh skryje natrvalo.
+- Ještě než se něco nasbírá, navrhuje aplikace i podle toho, kde pošta už leží: odesílatel, jehož
+  zprávy jsou skoro všechny v jedné vlastní složce nebo v koši.
+- Pokud zprávu od odesílatele čteš a necháváš v Doručených, počítá se to proti návrhu. Zprávu, kterou
+  hned vrátíš zpátky (z koše, do Doručených), aplikace nepočítá.
+- Co dělají pravidla a AI, se nepočítá, jen tvoje vlastní akce.
+- Deník zůstává jen v počítači. V **Nastavení → Návrhy pravidel z tvých akcí** ho jde vypnout,
+  nastavit, jak dlouho si akce pamatuje (30–365 dní), smazat ho a vrátit odmítnuté návrhy.
+
 ---
 
 ## 8. AI: připojení, chat a oprávnění

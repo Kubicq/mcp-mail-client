@@ -14,7 +14,7 @@
     "desktop": "npm run build && electron .",
     "dev": "node scripts/dev.mjs",
     "cli": "node dist/cli/index.js",
-    "test": "npm run build:core && node --test --test-concurrency=3 dist/test/e2e.test.js dist/test/mcp.test.js dist/test/discover.test.js dist/test/chat.test.js dist/test/compose.test.js dist/test/playbook.test.js",
+    "test": "npm run build:core && node --test --test-concurrency=3 dist/test/e2e.test.js dist/test/mcp.test.js dist/test/discover.test.js dist/test/chat.test.js dist/test/compose.test.js dist/test/playbook.test.js dist/test/habits.test.js",
     "dist:win": "npm run build && electron-builder --win --publish never"
   },
   "dependencies": {

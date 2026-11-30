@@ -9,3 +9,4 @@ export { extractText, stripQuoted, htmlToText } from './extract.js';
 export { discoverAccount, parseAutoconfig, type DiscoveredConfig, type DiscoverDeps } from './discover.js';
 export * from './playbook.js';
 export { decideProposal } from './agent.js';
+export * from './habits.js';

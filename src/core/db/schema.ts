@@ -210,4 +210,32 @@ export const MIGRATIONS: string[] = [
   UPDATE messages SET folder_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
   CREATE INDEX idx_messages_folder_since ON messages(folder_id, folder_since);
   `,
+  /* v5: what the user does with inbox mail (local only), for suggesting rules; app-wide settings */ `
+  CREATE TABLE user_actions (
+    id            INTEGER PRIMARY KEY,
+    at            TEXT NOT NULL,
+    account_id    TEXT NOT NULL,
+    message_id    INTEGER NOT NULL,
+    action        TEXT NOT NULL,                   -- 'move' | 'flag'
+    target        TEXT NOT NULL,                   -- 'trash' | 'archive' | 'junk' | folder path | 'flag'
+    from_addr     TEXT NOT NULL,
+    from_domain   TEXT NOT NULL,
+    subject       TEXT NOT NULL DEFAULT '',
+    was_seen      INTEGER NOT NULL DEFAULT 0,      -- had the user opened it before acting?
+    age_hours     REAL NOT NULL DEFAULT 0,         -- how long after it arrived
+    undone        INTEGER NOT NULL DEFAULT 0       -- moved back soon after: not a habit
+  );
+  CREATE INDEX idx_user_actions_msg ON user_actions(message_id, at);
+  CREATE INDEX idx_user_actions_at ON user_actions(at);
+
+  CREATE TABLE habit_dismissed (
+    key           TEXT PRIMARY KEY,
+    at            TEXT NOT NULL
+  );
+
+  CREATE TABLE app_settings (
+    key           TEXT PRIMARY KEY,
+    value         TEXT NOT NULL
+  );
+  `,
 ];

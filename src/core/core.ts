@@ -8,6 +8,7 @@ import { AiStore } from './ai-store.js';
 import { Agent } from './agent.js';
 import { PlaybookStore, ruleMatches, type MatchableMessage, type Rule, type RuleInput } from './playbook.js';
 import { stripQuoted } from './extract.js';
+import { HabitStore, actionFor, type RecordedAction } from './habits.js';
 import { discoverAccount, type DiscoverDeps, type DiscoveredConfig } from './discover.js';
 import { AccountSession, imapFlagNames } from './imap/session.js';
 import { FileSecretStore, secretKey, type SecretStore } from './secrets.js';
@@ -79,6 +80,8 @@ export class EmailCore extends EventEmitter<CoreEvents> {
   readonly ai: AiStore;
   /** Guidelines for the AI, mail rules, AI proposals and their history. */
   readonly playbook: PlaybookStore;
+  /** What the user does with inbox mail (local only) and the rules it suggests. */
+  readonly habits: HabitStore;
   readonly dataDir: string;
   private secrets: SecretStore;
   private sessions = new Map<string, AccountSession>();
@@ -92,6 +95,8 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     this.store = new Store(db);
     this.ai = new AiStore(db);
     this.playbook = new PlaybookStore(db);
+    this.habits = new HabitStore(db);
+    this.habits.purge();
     this.secrets = opts.secrets ?? new FileSecretStore(this.dataDir);
     this.log = opts.log ?? (() => undefined);
     this.discoverDeps = opts.discover ?? {};
@@ -294,6 +299,7 @@ export class EmailCore extends EventEmitter<CoreEvents> {
    * `trashRetentionDays` (counted from when they entered the Trash, not from their date).
    */
   async purgeTrash(accountId?: string): Promise<{ accountId: string; deleted: number }[]> {
+    this.habits.purge();
     const out: { accountId: string; deleted: number }[] = [];
     for (const a of this.listAccounts()) {
       if (accountId && a.id !== accountId) continue;
@@ -609,6 +615,61 @@ export class EmailCore extends EventEmitter<CoreEvents> {
       text: `${opts.text ?? ''}\n\n${header}\n\n${o.text}`,
       attachments,
     };
+  }
+
+  // ----------------------------------------------------------------- habits
+
+  /**
+   * Prepare a record of what the user is about to do with some messages (moving, deleting, starring);
+   * call the returned function once the action succeeded. Moving a message back to the inbox or out
+   * of the trash cancels its recent records. Only the desktop UI calls this, so rules and the AI
+   * never count as the user's habits.
+   */
+  noteUserAction(ids: number[], change: { move?: string; flagged?: boolean; deleted?: boolean }): () => void {
+    const records: RecordedAction[] = [];
+    const undo: number[] = [];
+    const unflag: number[] = [];
+    for (const id of ids) {
+      const s = this.store.getSummary(id);
+      if (!s) continue;
+      if (change.flagged === true) {
+        const r = actionFor(s, 'flag', 'flag');
+        if (r) records.push(r);
+      } else if (change.flagged === false) unflag.push(id);
+      if (change.deleted) {
+        const r = actionFor(s, 'move', 'trash');
+        if (r) records.push(r);
+      }
+      if (change.move) {
+        const dest = this.store.getFolder(s.accountId, change.move);
+        if (!dest) continue;
+        const su = dest.specialUse;
+        if (su === 'inbox' || (s.folderSpecialUse === 'trash' && su !== 'trash')) {
+          undo.push(id);
+          continue;
+        }
+        const target = su === 'trash' || su === 'archive' || su === 'junk' ? su : su ? null : dest.path;
+        const r = target ? actionFor(s, 'move', target) : null;
+        if (r) records.push(r);
+      }
+    }
+    return () => {
+      try {
+        for (const id of undo) this.habits.markUndone(id);
+        for (const id of unflag) this.habits.unflag(id);
+        for (const r of records) this.habits.record(r);
+      } catch (e) {
+        this.log('habit record failed', (e as Error).message);
+      }
+    };
+  }
+
+  /** Rules suggested from the user's habits (see HabitStore.suggestions). */
+  habitSuggestions() {
+    return this.habits.suggestions({
+      rules: this.playbook.listRules(),
+      folderLabel: (accountId, path) => this.store.getFolder(accountId, path)?.name ?? path,
+    });
   }
 
   // ------------------------------------------------------------------ rules
