@@ -97,6 +97,16 @@ export class Store {
     };
   }
 
+  /** When the shared part of an account's settings was last edited here; '' = never (synchronization). */
+  prefsUpdatedAt(id: string): string {
+    const r = this.db.get('SELECT prefs_updated_at FROM accounts WHERE id = ?', [id]);
+    return (r?.['prefs_updated_at'] as string | null | undefined) ?? '';
+  }
+
+  touchPrefs(id: string, at: string): void {
+    this.db.run('UPDATE accounts SET prefs_updated_at = ? WHERE id = ?', [at, id]);
+  }
+
   listAccounts(): Account[] {
     return this.db.all('SELECT * FROM accounts ORDER BY created_at').map((r) => this.rowToAccount(r));
   }

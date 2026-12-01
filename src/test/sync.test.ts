@@ -1,0 +1,153 @@
+/** Synchronization of guidelines, rules and shared account settings between computers via a folder. */
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { EmailCore, DEFAULT_SETTINGS, DEFAULT_AI_POLICY } from '../core/core.js';
+import { MemorySecretStore } from '../core/secrets.js';
+import { SyncService, SYNC_DIR } from '../core/sync.js';
+import type { Account } from '../core/types.js';
+
+let root: string;
+let shared: string;
+type Pc = { core: EmailCore; sync: SyncService; acc: (email: string) => string };
+let pcs: Pc[] = [];
+
+/** One "computer": its own data dir, accounts (own ids, same e-mails), sync to the shared folder. */
+async function computer(name: string, emails: string[]): Promise<Pc> {
+  const core = new EmailCore({ dataDir: join(root, name), secrets: new MemorySecretStore() });
+  for (const email of emails) {
+    const a: Account = {
+      id: `acc_${name}_${email.split('@')[0]}`,
+      name: email,
+      email,
+      displayName: '',
+      imap: { host: 'x', port: 993, secure: true, user: email },
+      smtp: { host: 'x', port: 465, secure: true, user: email },
+      signature: '',
+      syncEnabled: false,
+      settings: { ...DEFAULT_SETTINGS },
+      aiPolicy: { ...DEFAULT_AI_POLICY },
+      createdAt: new Date().toISOString(),
+    };
+    core.store.saveAccount(a);
+  }
+  const sync = new SyncService(core, { pollMs: 60_000 });
+  const pc = { core, sync, acc: (email: string) => core.listAccounts().find((a) => a.email === email)!.id };
+  pcs.push(pc);
+  await sync.configure({ folder: shared, deviceName: name });
+  return pc;
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'emailapp-sync-'));
+  shared = join(root, 'nas');
+  mkdirSync(shared);
+});
+
+afterEach(async () => {
+  for (const p of pcs) {
+    p.sync.stop();
+    await p.core.close();
+  }
+  pcs = [];
+  rmSync(root, { recursive: true, force: true });
+});
+
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+test('a rule and a guideline from one computer reach the other, mapped to its own account', async () => {
+  const a = await computer('notebook', ['jakub@firma.cz', 'soukrome@seznam.cz']);
+  const b = await computer('kancelar', ['soukrome@seznam.cz', 'jakub@firma.cz']);
+  const rule = a.core.playbook.createRule(
+    { name: 'Faktury', accountId: a.acc('jakub@firma.cz'), match: 'all', conditions: [{ field: 'subject', op: 'contains', value: 'faktura' }], actions: [{ type: 'flag' }] },
+    'vy',
+  );
+  a.core.playbook.createGuideline({ title: 'Tón', body: 'Vykej.', scope: 'account', scopeValue: a.acc('soukrome@seznam.cz') }, 'vy');
+  await a.sync.syncNow();
+  const r = await b.sync.syncNow();
+  assert.deepEqual(r.changed.sort(), ['přidán pokyn „Tón“', 'přidáno pravidlo „Faktury“']);
+  const br = b.core.playbook.listRules()[0]!;
+  assert.equal(br.uid, rule.uid);
+  assert.equal(br.accountId, b.acc('jakub@firma.cz'));
+  assert.equal(br.updatedBy, 'synchronizace (notebook)');
+  assert.equal(b.core.playbook.listGuidelines()[0]!.scopeValue, b.acc('soukrome@seznam.cz'));
+  assert.deepEqual(b.sync.getStatus().devices.map((d) => d.deviceName), ['notebook']);
+  assert.equal(readdirSync(join(shared, SYNC_DIR)).filter((f) => f.endsWith('.json')).length, 2, 'one file per computer');
+
+  // Nothing bounces back.
+  assert.deepEqual((await a.sync.syncNow()).changed, []);
+  assert.deepEqual((await b.sync.syncNow()).changed, []);
+  assert.equal((await b.sync.syncNow()).wrote, false);
+});
+
+test('edits and deletions travel both ways; the newer change wins', async () => {
+  const a = await computer('a', ['x@firma.cz']);
+  const b = await computer('b', ['x@firma.cz']);
+  const g = a.core.playbook.createGuideline({ title: 'Podpis', body: 'Jakub', scope: 'global', scopeValue: null }, 'vy');
+  const rule = a.core.playbook.createRule({ name: 'Newsletter', accountId: null, match: 'all', conditions: [{ field: 'from', op: 'ends_with', value: '@shop.cz' }], actions: [{ type: 'mark_read' }] }, 'vy');
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+
+  await tick();
+  const bRule = b.core.playbook.getByUid('rule', rule.uid)!;
+  b.core.playbook.updateRule(bRule.id, { actions: [{ type: 'move', folder: 'archive' }] }, 'vy');
+  await b.sync.syncNow();
+  assert.deepEqual(await a.sync.syncNow().then((r) => r.changed), ['upraveno pravidlo „Newsletter“']);
+  assert.deepEqual(a.core.playbook.getRule(rule.id)!.actions, [{ type: 'move', folder: 'archive' }]);
+
+  // Both edit the guideline; the later edit wins on both.
+  await tick();
+  a.core.playbook.updateGuideline(g.id, { body: 'Jakub L.' }, 'vy');
+  await tick();
+  const bg = b.core.playbook.getByUid('guideline', g.uid)!;
+  b.core.playbook.updateGuideline(bg.id, { body: 'Jakub Loudát' }, 'vy');
+  await a.sync.syncNow();
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.equal(a.core.playbook.getGuideline(g.id)!.body, 'Jakub Loudát');
+  assert.equal(b.core.playbook.getByUid('guideline', g.uid)!.body, 'Jakub Loudát');
+
+  // Deleted on A → deleted on B, and it does not come back.
+  await tick();
+  a.core.playbook.deleteRule(rule.id, 'vy');
+  await a.sync.syncNow();
+  assert.deepEqual((await b.sync.syncNow()).changed, ['smazáno pravidlo „Newsletter“']);
+  assert.equal(b.core.playbook.listRules().length, 0);
+  await a.sync.syncNow();
+  assert.equal(a.core.playbook.listRules().length, 0);
+  assert.equal(b.core.playbook.listHistory('rule', bRule.id)[0]!.snapshot, null, 'the deletion is in the history');
+});
+
+test('AI permissions and signatures follow the e-mail address; servers and passwords do not', async () => {
+  const a = await computer('a', ['x@firma.cz']);
+  const b = await computer('b', ['x@firma.cz']);
+  await a.core.updateAccount(a.acc('x@firma.cz'), { signature: 'Jakub', aiPolicy: { level: 'send_with_approval' }, settings: { trashRetentionDays: 30, initialSyncDays: 7 } });
+  await a.sync.syncNow();
+  assert.deepEqual((await b.sync.syncNow()).changed, ['nastavení účtu x@firma.cz']);
+  const acc = b.core.getAccount(b.acc('x@firma.cz'));
+  assert.equal(acc.signature, 'Jakub');
+  assert.equal(acc.aiPolicy.level, 'send_with_approval');
+  assert.equal(acc.settings.trashRetentionDays, 30);
+  assert.equal(acc.settings.initialSyncDays, DEFAULT_SETTINGS.initialSyncDays, 'per-computer sync settings stay');
+  assert.deepEqual((await a.sync.syncNow()).changed, []);
+});
+
+test('a computer joining later: same items created separately are merged, its own are shared', async () => {
+  const a = await computer('a', ['x@firma.cz']);
+  a.core.playbook.createRule({ name: 'Spam', accountId: null, match: 'all', conditions: [{ field: 'subject', op: 'contains', value: 'viagra' }], actions: [{ type: 'move', folder: 'junk' }] }, 'vy');
+  await a.sync.syncNow();
+  // B already had the same rule (made by hand) and one of its own, plus an account A does not have.
+  const core = new EmailCore({ dataDir: join(root, 'b'), secrets: new MemorySecretStore() });
+  core.playbook.createRule({ name: 'Spam', accountId: null, match: 'all', conditions: [{ field: 'subject', op: 'contains', value: 'viagra' }], actions: [{ type: 'move', folder: 'junk' }] }, 'vy');
+  core.playbook.createGuideline({ title: 'Jazyk', body: 'Česky.', scope: 'global', scopeValue: null }, 'vy');
+  await core.close();
+  const b = await computer('b', ['x@firma.cz', 'jen-b@firma.cz']);
+  b.core.playbook.createRule({ name: 'Jen B', accountId: b.acc('jen-b@firma.cz'), match: 'all', conditions: [{ field: 'subject', op: 'contains', value: 'b' }], actions: [{ type: 'flag' }] }, 'vy');
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.equal(b.core.playbook.listRules().filter((r) => r.name === 'Spam').length, 1);
+  assert.deepEqual(a.core.playbook.listRules().map((r) => r.name), ['Spam'], 'a rule for an account A does not have stays on B');
+  assert.deepEqual(a.core.playbook.listGuidelines().map((g) => g.title), ['Jazyk']);
+});

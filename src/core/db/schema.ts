@@ -238,4 +238,24 @@ export const MIGRATIONS: string[] = [
     value         TEXT NOT NULL
   );
   `,
+  /* v6: sharing guidelines, rules and AI settings between computers (a synced folder) */ `
+  ALTER TABLE guidelines ADD COLUMN uid TEXT;
+  ALTER TABLE rules ADD COLUMN uid TEXT;
+  UPDATE guidelines SET uid = lower(hex(randomblob(12))) WHERE uid IS NULL;
+  UPDATE rules SET uid = lower(hex(randomblob(12))) WHERE uid IS NULL;
+  CREATE UNIQUE INDEX idx_guidelines_uid ON guidelines(uid);
+  CREATE UNIQUE INDEX idx_rules_uid ON rules(uid);
+
+  -- Deleted guidelines/rules, so the deletion reaches the other computers.
+  CREATE TABLE sync_tombstones (
+    kind          TEXT NOT NULL,                   -- 'guideline' | 'rule'
+    uid           TEXT NOT NULL,
+    deleted_at    TEXT NOT NULL,
+    PRIMARY KEY (kind, uid)
+  );
+
+  -- When the shared part of an account's settings (AI permissions, signature, trash) was last edited
+  -- here; null = never (then another computer's version wins).
+  ALTER TABLE accounts ADD COLUMN prefs_updated_at TEXT;
+  `,
 ];

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { Database, Row } from './db/database.js';
 import type { Address } from './types.js';
 
@@ -16,12 +17,16 @@ const json = <T>(s: unknown, fallback: T): T => {
   }
 };
 
+const newUid = () => randomBytes(12).toString('hex');
+
 // ------------------------------------------------------------------- types
 
 export type GuidelineScope = 'global' | 'account' | 'contact';
 
 export interface Guideline {
   id: number;
+  /** Same on every computer (synchronization). */
+  uid: string;
   title: string;
   /** Markdown text the AI follows. */
   body: string;
@@ -55,6 +60,8 @@ export type RuleAction =
 
 export interface Rule {
   id: number;
+  /** Same on every computer (synchronization). */
+  uid: string;
   name: string;
   /** null = all accounts */
   accountId: string | null;
@@ -251,6 +258,7 @@ export class PlaybookStore {
   private rowToGuideline(r: Row): Guideline {
     return {
       id: r['id'] as number,
+      uid: r['uid'] as string,
       title: r['title'] as string,
       body: r['body'] as string,
       scope: r['scope'] as GuidelineScope,
@@ -279,8 +287,8 @@ export class PlaybookStore {
     if (err.length) throw new Error(`Invalid guideline: ${err.join('; ')}`);
     const now = new Date().toISOString();
     const id = this.db.run(
-      'INSERT INTO guidelines (title, body, scope, scope_value, enabled, version, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)',
-      [input.title.trim(), input.body ?? '', input.scope, input.scope === 'global' ? null : (input.scopeValue?.trim() ?? null), input.enabled ?? true, now, now, by],
+      'INSERT INTO guidelines (uid, title, body, scope, scope_value, enabled, version, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)',
+      [newUid(), input.title.trim(), input.body ?? '', input.scope, input.scope === 'global' ? null : (input.scopeValue?.trim() ?? null), input.enabled ?? true, now, now, by],
     ).lastInsertRowid;
     const g = this.getGuideline(id)!;
     this.history('guideline', id, 1, g, by);
@@ -307,6 +315,7 @@ export class PlaybookStore {
     if (!cur) throw new Error(`Guideline ${id} not found`);
     this.db.run('DELETE FROM guidelines WHERE id = ?', [id]);
     this.history('guideline', id, cur.version + 1, null, by);
+    this.tombstone('guideline', cur.uid);
   }
 
   /** Enabled guidelines that apply to an account and/or a set of correspondent addresses. */
@@ -323,6 +332,7 @@ export class PlaybookStore {
   private rowToRule(r: Row): Rule {
     return {
       id: r['id'] as number,
+      uid: r['uid'] as string,
       name: r['name'] as string,
       accountId: (r['account_id'] as string | null) ?? null,
       enabled: !!r['enabled'],
@@ -360,9 +370,9 @@ export class PlaybookStore {
     if (err.length) throw new Error(`Invalid rule: ${err.join('; ')}`);
     const now = new Date().toISOString();
     const id = this.db.run(
-      `INSERT INTO rules (name, account_id, enabled, match, conditions_json, actions_json, stop, version, created_at, updated_at, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-      [input.name.trim(), input.accountId ?? null, input.enabled ?? true, input.match ?? 'all', JSON.stringify(input.conditions), JSON.stringify(input.actions), input.stop ?? false, now, now, by],
+      `INSERT INTO rules (uid, name, account_id, enabled, match, conditions_json, actions_json, stop, version, created_at, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      [newUid(), input.name.trim(), input.accountId ?? null, input.enabled ?? true, input.match ?? 'all', JSON.stringify(input.conditions), JSON.stringify(input.actions), input.stop ?? false, now, now, by],
     ).lastInsertRowid;
     const r = this.getRule(id)!;
     this.history('rule', id, 1, r, by);
@@ -390,6 +400,7 @@ export class PlaybookStore {
     if (!cur) throw new Error(`Rule ${id} not found`);
     this.db.run('DELETE FROM rules WHERE id = ?', [id]);
     this.history('rule', id, cur.version + 1, null, by);
+    this.tombstone('rule', cur.uid);
   }
 
   recordHit(id: number, count = 1): void {
@@ -483,6 +494,82 @@ export class PlaybookStore {
     }
   }
 
+  // ------------------------------------------------------- synchronization
+
+  private tombstone(kind: 'guideline' | 'rule', uid: string, at = new Date().toISOString()): void {
+    this.db.run('INSERT INTO sync_tombstones (kind, uid, deleted_at) VALUES (?, ?, ?) ON CONFLICT(kind, uid) DO UPDATE SET deleted_at = excluded.deleted_at', [kind, uid, at]);
+  }
+
+  /** Deleted guidelines/rules since `since` (default: all kept). */
+  listTombstones(): { kind: 'guideline' | 'rule'; uid: string; deletedAt: string }[] {
+    return this.db.all('SELECT * FROM sync_tombstones').map((r) => ({ kind: r['kind'] as 'guideline' | 'rule', uid: r['uid'] as string, deletedAt: r['deleted_at'] as string }));
+  }
+
+  /** Forget deletions older than `before` (they have reached the other computers by then). */
+  pruneTombstones(before: string): void {
+    this.db.run('DELETE FROM sync_tombstones WHERE deleted_at < ?', [before]);
+  }
+
+  getByUid(kind: 'guideline', uid: string): Guideline | undefined;
+  getByUid(kind: 'rule', uid: string): Rule | undefined;
+  getByUid(kind: 'guideline' | 'rule', uid: string): Guideline | Rule | undefined {
+    const r = this.db.get(`SELECT * FROM ${kind === 'guideline' ? 'guidelines' : 'rules'} WHERE uid = ?`, [uid]);
+    return r ? (kind === 'guideline' ? this.rowToGuideline(r) : this.rowToRule(r)) : undefined;
+  }
+
+  /** Give a local entity another uid (when another computer already has the same one under its uid). */
+  adoptUid(kind: 'guideline' | 'rule', id: number, uid: string): void {
+    this.db.run(`UPDATE ${kind === 'guideline' ? 'guidelines' : 'rules'} SET uid = ? WHERE id = ?`, [uid, id]);
+  }
+
+  /**
+   * Write a guideline as another computer has it, keeping its uid and time of change (so it does not
+   * look newer here and bounce back). Recorded in the history like any other change.
+   */
+  syncPutGuideline(uid: string, g: GuidelineInput, updatedAt: string, by: string): Guideline {
+    const err = validateGuideline(g);
+    if (err.length) throw new Error(`Invalid guideline: ${err.join('; ')}`);
+    const cur = this.getByUid('guideline', uid);
+    const vals = [g.title.trim(), g.body ?? '', g.scope, g.scope === 'global' ? null : (g.scopeValue?.trim() ?? null), g.enabled ?? true, updatedAt, by];
+    if (cur) this.db.run('UPDATE guidelines SET title = ?, body = ?, scope = ?, scope_value = ?, enabled = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE uid = ?', [...vals, uid]);
+    else this.db.run('INSERT INTO guidelines (title, body, scope, scope_value, enabled, updated_at, updated_by, uid, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)', [...vals, uid, updatedAt]);
+    this.db.run(`DELETE FROM sync_tombstones WHERE kind = 'guideline' AND uid = ?`, [uid]);
+    const out = this.getByUid('guideline', uid)!;
+    this.history('guideline', out.id, out.version, out, by);
+    return out;
+  }
+
+  syncPutRule(uid: string, r: RuleInput, updatedAt: string, by: string): Rule {
+    const err = validateRule(r);
+    if (err.length) throw new Error(`Invalid rule: ${err.join('; ')}`);
+    const cur = this.getByUid('rule', uid);
+    const vals = [r.name.trim(), r.accountId ?? null, r.enabled ?? true, r.match ?? 'all', JSON.stringify(r.conditions), JSON.stringify(r.actions), r.stop ?? false, updatedAt, by];
+    if (cur)
+      this.db.run(
+        'UPDATE rules SET name = ?, account_id = ?, enabled = ?, match = ?, conditions_json = ?, actions_json = ?, stop = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE uid = ?',
+        [...vals, uid],
+      );
+    else
+      this.db.run(
+        'INSERT INTO rules (name, account_id, enabled, match, conditions_json, actions_json, stop, updated_at, updated_by, uid, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)',
+        [...vals, uid, updatedAt],
+      );
+    this.db.run(`DELETE FROM sync_tombstones WHERE kind = 'rule' AND uid = ?`, [uid]);
+    const out = this.getByUid('rule', uid)!;
+    this.history('rule', out.id, out.version, out, by);
+    return out;
+  }
+
+  /** Apply a deletion made on another computer. */
+  syncDelete(kind: 'guideline' | 'rule', uid: string, deletedAt: string, by: string): void {
+    const cur = kind === 'guideline' ? this.getByUid('guideline', uid) : this.getByUid('rule', uid);
+    if (cur) {
+      this.db.run(`DELETE FROM ${kind === 'guideline' ? 'guidelines' : 'rules'} WHERE uid = ?`, [uid]);
+      this.history(kind, cur.id, cur.version + 1, null, by);
+    }
+    this.tombstone(kind, uid, deletedAt);
+  }
+
   // ---------------------------------------------------------------- export
 
   exportAll() {
@@ -490,8 +577,8 @@ export class PlaybookStore {
       format: 'emailapp-playbook',
       version: 1,
       exportedAt: new Date().toISOString(),
-      guidelines: this.listGuidelines().map(({ id: _id, version: _v, createdAt: _c, updatedAt: _u, updatedBy: _b, ...g }) => g),
-      rules: this.listRules().map(({ id: _id, version: _v, createdAt: _c, updatedAt: _u, updatedBy: _b, hits: _h, lastHitAt: _l, ...r }) => r),
+      guidelines: this.listGuidelines().map(({ id: _id, uid: _uid, version: _v, createdAt: _c, updatedAt: _u, updatedBy: _b, ...g }) => g),
+      rules: this.listRules().map(({ id: _id, uid: _uid, version: _v, createdAt: _c, updatedAt: _u, updatedBy: _b, hits: _h, lastHitAt: _l, ...r }) => r),
     };
   }
 

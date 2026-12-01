@@ -45,6 +45,25 @@ export const DEFAULT_AI_POLICY: AiPolicy = {
   allowPermanentDelete: false,
 };
 
+/** The part of an account's settings shared between computers. */
+export interface SharedAccountPrefs {
+  aiPolicy: AiPolicy;
+  signature: string;
+  signatureHtml?: string;
+  messageFormat?: 'html' | 'text';
+  trashRetentionDays?: number;
+}
+
+export function sharedPrefs(a: Account): SharedAccountPrefs {
+  return {
+    aiPolicy: { level: a.aiPolicy.level, allowMove: a.aiPolicy.allowMove, allowTrash: a.aiPolicy.allowTrash, allowPermanentDelete: a.aiPolicy.allowPermanentDelete },
+    signature: a.signature ?? '',
+    signatureHtml: a.settings.signatureHtml,
+    messageFormat: a.settings.messageFormat,
+    trashRetentionDays: a.settings.trashRetentionDays,
+  };
+}
+
 export function defaultDataDir(): string {
   if (process.env['EMAILAPP_DATA_DIR']) return process.env['EMAILAPP_DATA_DIR'];
   const base = process.platform === 'win32' ? (process.env['APPDATA'] ?? join(homedir(), 'AppData', 'Roaming')) : join(homedir(), '.local', 'share');
@@ -230,6 +249,7 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     if (imapPassword) await this.secrets.set(secretKey(id, 'imap'), imapPassword);
     if (smtpPassword) await this.secrets.set(secretKey(id, 'smtp'), smtpPassword);
     this.store.saveAccount(next);
+    if (JSON.stringify(sharedPrefs(cur)) !== JSON.stringify(sharedPrefs(next))) this.store.touchPrefs(id, new Date().toISOString());
     // Connection settings may have changed: drop the live session, it is recreated on demand.
     const s = this.sessions.get(id);
     if (s) {
@@ -240,6 +260,23 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     }
     this.emit('change', this.store.recordChange('account.updated', id, id, {}));
     return next;
+  }
+
+  /**
+   * Apply the shared part of an account's settings as another computer has it (synchronization).
+   * Only AI permissions, signatures, message format and trash retention: no servers, no passwords.
+   */
+  applySharedPrefs(id: string, prefs: SharedAccountPrefs, updatedAt: string): void {
+    const cur = this.getAccount(id);
+    const next: Account = {
+      ...cur,
+      signature: prefs.signature ?? cur.signature,
+      aiPolicy: { ...cur.aiPolicy, ...prefs.aiPolicy },
+      settings: { ...cur.settings, trashRetentionDays: prefs.trashRetentionDays, messageFormat: prefs.messageFormat, signatureHtml: prefs.signatureHtml },
+    };
+    this.store.saveAccount(next);
+    this.store.touchPrefs(id, updatedAt);
+    this.emit('change', this.store.recordChange('account.updated', id, id, { sync: true }));
   }
 
   async removeAccount(id: string): Promise<void> {

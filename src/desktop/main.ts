@@ -6,6 +6,7 @@ import { defaultDataDir } from '../core/core.js';
 import { startHttpServer, findRunningDaemon, DEFAULT_PORT } from '../mcp/transport.js';
 import { SafeStorageSecretStore } from './secrets.js';
 import { createApi } from './api.js';
+import { SyncService } from '../core/sync.js';
 import { ChatService } from './chat.js';
 import type { Change } from '../core/types.js';
 
@@ -21,6 +22,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 let win: BrowserWindow | null = null;
 let core: EmailCore;
+let sync: SyncService | undefined;
 let chat: ChatService | undefined;
 let mcp: { url: string | null; error: string | null; close?: () => Promise<void> } = { url: null, error: null };
 
@@ -98,7 +100,9 @@ async function start() {
   const node = app.isPackaged ? { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } } : { command: 'node' };
   const cliPath = join(here, '..', 'cli', 'index.js');
   chat = new ChatService({ dataDir, cliPath, node, emit: (e) => win?.webContents.send('chat:event', e) });
-  const api = createApi(core, { mcp: () => mcp, cliPath, node, chat });
+  // Guidelines, rules and AI settings shared with the user's other computers through a folder.
+  sync = new SyncService(core, { log: (m) => console.log(m) });
+  const api = createApi(core, { mcp: () => mcp, cliPath, node, chat, sync });
   for (const [name, fn] of Object.entries(api)) {
     ipcMain.handle(`api:${name}`, async (_e, ...args: unknown[]) => {
       try {
@@ -117,6 +121,7 @@ async function start() {
   Menu.setApplicationMenu(null);
   createWindow();
   core.startSync();
+  sync.start();
 }
 
 app.whenReady().then(start);
@@ -133,6 +138,7 @@ app.on('before-quit', async (e) => {
   const c = core;
   core = undefined as unknown as EmailCore;
   chat?.stopAll();
+  sync?.stop();
   await mcp.close?.().catch(() => undefined);
   await c.close().catch(() => undefined);
   app.exit(0);

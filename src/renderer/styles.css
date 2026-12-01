@@ -1486,3 +1486,29 @@ select.inline {
 .habit .card-head > div:first-child {
   min-width: 0;
 }
+.sync-state {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 10px 0;
+}
+.sync-state .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex: none;
+}
+.sync-state .dot.ok {
+  background: #2e9d5b;
+}
+.sync-state .dot.bad {
+  background: var(--danger);
+}
+.sync-devices {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+}
+.actions.wrap.left {
+  justify-content: flex-start;
+}

@@ -569,6 +569,122 @@ function AppearanceCard() {
   );
 }
 
+const ago = (iso: string) => {
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
+  if (m < 1) return 'právě teď';
+  if (m < 60) return `před ${m} min`;
+  if (m < 48 * 60) return `před ${Math.round(m / 60)} h`;
+  return new Date(iso).toLocaleDateString('cs-CZ');
+};
+
+/** Sharing guidelines, rules and AI settings with the user's other computers through a folder. */
+function SyncCard({ guard }: { guard: Guard }) {
+  const [st, setSt] = useState<Awaited<ReturnType<typeof api.syncStatus>> | null>(null);
+  const [candidates, setCandidates] = useState<{ path: string; label: string }[]>([]);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = () =>
+    void api.syncStatus().then((s) => {
+      setSt(s);
+      setName((n) => n || s.settings.deviceName);
+    });
+  useEffect(() => {
+    load();
+    void api.syncFolderCandidates().then(setCandidates);
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, []);
+  if (!st) return null;
+  const on = !!st.settings.folder;
+  const configure = async (patch: { folder?: string | null; deviceName?: string }, ok: string) => {
+    setBusy(true);
+    const r = await guard(api.syncConfigure(patch), ok);
+    setBusy(false);
+    if (r) setSt(r);
+  };
+  const choose = async (folder: string | null) => {
+    if (!folder) return;
+    await configure({ folder, deviceName: name }, 'Synchronizace zapnuta');
+  };
+
+  return (
+    <div className="card">
+      <h2>Synchronizace mezi počítači</h2>
+      <p className="hint">
+        Pokyny pro AI, pravidla pošty a sdílená nastavení účtů (oprávnění AI, podpisy, formát zpráv, mazání koše) se přes společnou složku přenášejí na tvoje
+        další počítače s touto aplikací. Účty se párují podle e-mailové adresy; hesla ani nastavení serverů se nesdílí. Každý počítač zapisuje jen do svého
+        souboru, takže to funguje i přes Google Disk.
+      </p>
+      <label className="field">
+        <span>Jméno tohoto počítače</span>
+        <input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => on && name.trim() && name !== st.settings.deviceName && void configure({ deviceName: name }, 'Uloženo')} />
+      </label>
+      {on ? (
+        <>
+          <div className="sync-state">
+            <span className={`dot ${st.lastError ? 'bad' : 'ok'}`} />
+            <div>
+              <div>
+                Synchronizuje se přes <strong>{st.settings.folder}</strong>
+              </div>
+              <div className="muted small">
+                {st.lastError ? `Chyba: ${st.lastError}` : st.lastSyncAt ? `Naposledy ${ago(st.lastSyncAt)}` : 'Čeká na první synchronizaci'}
+                {st.lastChanges.length > 0 && ` · poslední změny: ${st.lastChanges.slice(0, 3).join(', ')}${st.lastChanges.length > 3 ? '…' : ''}`}
+              </div>
+            </div>
+          </div>
+          <h3>Další počítače</h3>
+          {st.devices.length ? (
+            <ul className="sync-devices">
+              {st.devices.map((d) => (
+                <li key={d.deviceId}>
+                  <strong>{d.deviceName}</strong> <span className="muted small">naposledy zapsal {ago(d.writtenAt)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted small">Zatím žádný. Na dalším počítači zapni synchronizaci se stejnou složkou.</p>
+          )}
+          <div className="actions wrap">
+            <button
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                const r = await guard(api.syncNow());
+                setBusy(false);
+                if (r) setSt(r.status);
+              }}
+            >
+              {busy ? 'Synchronizuji…' : 'Synchronizovat teď'}
+            </button>
+            <button disabled={busy} onClick={async () => choose(await api.pickSyncFolder())}>
+              Změnit složku…
+            </button>
+            <button className="danger" disabled={busy} onClick={() => confirm('Vypnout synchronizaci na tomto počítači? Pokyny a pravidla tu zůstanou.') && void configure({ folder: null }, 'Synchronizace vypnuta')}>
+              Vypnout
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="muted small">Vypnuto. Vyber složku, kterou vidí všechny tvoje počítače:</p>
+          <div className="actions wrap left">
+            {candidates.map((c) => (
+              <button key={c.path} className="primary" disabled={busy} onClick={() => void choose(c.path)}>
+                {c.label}
+              </button>
+            ))}
+            <button disabled={busy} onClick={async () => choose(await api.pickSyncFolder())}>
+              Vybrat složku…
+            </button>
+          </div>
+          <p className="hint">Aplikace v ní založí podsložku emailApp-sync. Na ostatních počítačích vyber stejné místo.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Habit log: what the user does with inbox mail, from which rules are suggested. Local only. */
 function HabitsCard({ guard }: { guard: Guard }) {
   const [st, setSt] = useState<Awaited<ReturnType<typeof api.habitStats>> | null>(null);
@@ -651,6 +767,7 @@ export function Settings(p: { accounts: AccountView[]; onChanged: () => void; gu
       {editing && <AccountEditor key={editing === 'new' ? 'new' : editing.id} account={editing === 'new' ? null : editing} onDone={done} guard={p.guard} notifyAdded={p.notify} />}
       <McpCard guard={p.guard} />
       <AppearanceCard />
+      <SyncCard guard={p.guard} />
       <HabitsCard guard={p.guard} />
       <AboutCard guard={p.guard} />
     </section>

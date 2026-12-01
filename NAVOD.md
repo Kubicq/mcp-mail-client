@@ -46,6 +46,24 @@ vydání a návod, kontrola aktualizací a tlačítko pro otevření složky s d
 když vyjde nová verze, objeví se u něj upozornění. Nejnovější instalátor je vždy na
 <https://github.com/Kubicq/mcp-mail-client/releases/latest>.
 
+### Více počítačů
+
+Když aplikaci používáš na více počítačích, zapni v **Nastavení → Synchronizace mezi počítači** společnou
+složku, kterou vidí všechny: síťový disk (např. **Z:**), **Google Disk** (G:\Můj disk), OneDrive, Dropbox.
+Aplikace sama nabídne Z: a Google Disk, pokud je najde; jinak **Vybrat složku…**. Na ostatních počítačích
+vyber stejné místo.
+
+- Sdílí se **pokyny pro AI**, **pravidla pošty** a u účtů **oprávnění AI, podpisy, formát zpráv a mazání koše**.
+  Účty se párují podle e-mailové adresy, takže je na každém počítači přidej se stejnou adresou.
+- **Nesdílí se** hesla, nastavení serverů, kolik dní stahovat, pošta (ta je na serveru), deník akcí, vzhled ani rozložení.
+- Změna se na ostatní počítače dostane do minuty (podle toho, jak rychle složku přenáší disk nebo Google Disk).
+  Když se tatáž věc změní na dvou počítačích, platí novější změna. Smazání se přenáší taky; každou verzi
+  najdeš v **Historii** pravidla nebo pokynu (autor „synchronizace (jméno počítače)“).
+- Stejné pravidlo vytvořené ručně na dvou počítačích se při prvním propojení spojí do jednoho.
+- Pravidlo pro účet, který na některém počítači není, se tam nepoužije, ale na ostatních zůstane.
+- Každý počítač zapisuje jen do svého souboru v podsložce `emailApp-sync`, proto nevznikají konflikty.
+  Kdo má do složky přístup, vidí v ní tvoje pravidla a pokyny (hesla tam nejsou).
+
 ---
 
 ## 2. Okno aplikace

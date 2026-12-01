@@ -1,0 +1,433 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { join } from 'node:path';
+import { sharedPrefs, type EmailCore, type SharedAccountPrefs } from './core.js';
+import type { Guideline, GuidelineInput, Rule, RuleInput } from './playbook.js';
+import type { Row } from './db/database.js';
+
+/**
+ * Sharing guidelines, rules and the AI settings of accounts between computers through an ordinary
+ * folder (a NAS share, Google Drive, OneDrive, Dropbox…). No server, no account.
+ *
+ * Each computer writes only its own file `<folder>/emailApp-sync/<deviceId>.json` with everything it
+ * has, and reads the files of the others. Two computers therefore never write the same file, which
+ * keeps file-syncing services from producing conflict copies. Per item the newest change wins
+ * (guidelines and rules by their uid, account settings by e-mail address); deletions travel as
+ * tombstones. Passwords and server settings are never written there.
+ */
+
+export const SYNC_DIR = 'emailApp-sync';
+const FORMAT = 'emailapp-sync';
+/** Deletions are kept (and shared) this long. */
+const TOMBSTONE_DAYS = 180;
+
+export interface SyncSettings {
+  /** The shared folder; null = synchronization off. */
+  folder: string | null;
+  deviceId: string;
+  deviceName: string;
+}
+
+interface SharedGuideline {
+  uid: string;
+  updatedAt: string;
+  updatedBy: string;
+  title: string;
+  body: string;
+  scope: Guideline['scope'];
+  /** For scope "account": the account's e-mail address (account ids differ per computer). */
+  scopeValue: string | null;
+  enabled: boolean;
+}
+
+interface SharedRule {
+  uid: string;
+  updatedAt: string;
+  updatedBy: string;
+  name: string;
+  /** E-mail address of the account; null = all accounts. */
+  account: string | null;
+  enabled: boolean;
+  match: Rule['match'];
+  conditions: Rule['conditions'];
+  actions: Rule['actions'];
+  stop: boolean;
+}
+
+interface DeviceFile {
+  format: typeof FORMAT;
+  version: 1;
+  deviceId: string;
+  deviceName: string;
+  writtenAt: string;
+  guidelines: SharedGuideline[];
+  rules: SharedRule[];
+  tombstones: { kind: 'guideline' | 'rule'; uid: string; deletedAt: string }[];
+  accounts: { email: string; updatedAt: string; prefs: SharedAccountPrefs }[];
+}
+
+export interface SyncDevice {
+  deviceId: string;
+  deviceName: string;
+  writtenAt: string;
+}
+
+export interface SyncStatus {
+  settings: SyncSettings;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  /** What the last runs changed here. */
+  lastChanges: string[];
+  /** Other computers that write to the folder. */
+  devices: SyncDevice[];
+}
+
+export interface SyncResult {
+  changed: string[];
+  wrote: boolean;
+  devices: SyncDevice[];
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+function guidelineKey(g: Pick<SharedGuideline, 'title' | 'body' | 'scope' | 'scopeValue'>) {
+  return JSON.stringify([g.title.trim(), g.body, g.scope, g.scopeValue?.toLowerCase() ?? null]);
+}
+function ruleKey(r: Pick<SharedRule, 'name' | 'account' | 'match' | 'conditions' | 'actions'>) {
+  return JSON.stringify([r.name.trim(), r.account?.toLowerCase() ?? null, r.match, r.conditions, r.actions]);
+}
+
+export class SyncService {
+  private timer: NodeJS.Timeout | null = null;
+  private debounce: NodeJS.Timeout | null = null;
+  private running: Promise<SyncResult> | null = null;
+  private again = false;
+  private seen = '';
+  private lastWritten = '';
+  private status: Omit<SyncStatus, 'settings'> = { lastSyncAt: null, lastError: null, lastChanges: [], devices: [] };
+  private onChange = (c: { kind: string; data?: Record<string, unknown> }) => {
+    // Local edits of guidelines, rules or account settings: share them soon. Our own imports also
+    // land here; the next run then finds nothing new and writes nothing.
+    if (c.kind === 'playbook.updated' || c.kind === 'account.updated' || c.kind === 'account.added' || c.kind === 'account.removed') this.schedule(1500);
+  };
+
+  constructor(
+    private core: EmailCore,
+    private opts: { pollMs?: number; log?: (msg: string) => void } = {},
+  ) {}
+
+  // ------------------------------------------------------------ settings
+
+  settings(): SyncSettings {
+    const r = this.core.store.db.get<Row>(`SELECT value FROM app_settings WHERE key = 'sync'`);
+    let s: Partial<SyncSettings> = {};
+    try {
+      s = r ? (JSON.parse(r['value'] as string) as Partial<SyncSettings>) : {};
+    } catch {
+      /* default */
+    }
+    if (!s.deviceId) {
+      s = { folder: null, deviceName: hostname(), ...s, deviceId: randomBytes(6).toString('hex') };
+      this.save(s as SyncSettings);
+    }
+    return { folder: s.folder ?? null, deviceId: s.deviceId!, deviceName: s.deviceName || hostname() };
+  }
+
+  private save(s: SyncSettings) {
+    this.core.store.db.run(`INSERT INTO app_settings (key, value) VALUES ('sync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [JSON.stringify(s)]);
+  }
+
+  /** Turn synchronization on (a folder) or off (null), or rename this computer. Runs a sync right away. */
+  async configure(patch: { folder?: string | null; deviceName?: string }): Promise<SyncStatus> {
+    const cur = this.settings();
+    const folder = patch.folder === undefined ? cur.folder : patch.folder ? patch.folder.trim() : null;
+    if (folder && !existsSync(folder)) throw new Error(`Složka ${folder} neexistuje nebo není dostupná`);
+    this.save({ ...cur, folder, deviceName: patch.deviceName?.trim() || cur.deviceName });
+    this.seen = '';
+    this.lastWritten = '';
+    this.status = { lastSyncAt: null, lastError: null, lastChanges: [], devices: [] };
+    if (folder) {
+      this.start();
+      await this.syncNow();
+    } else this.stop();
+    return this.getStatus();
+  }
+
+  getStatus(): SyncStatus {
+    return { settings: this.settings(), ...this.status };
+  }
+
+  // ------------------------------------------------------------ lifecycle
+
+  /** Watch for changes here (events) and there (polling the folder). Safe to call again. */
+  start(): void {
+    this.core.off('change', this.onChange);
+    if (!this.settings().folder) return;
+    this.core.on('change', this.onChange);
+    if (!this.timer) {
+      this.timer = setInterval(() => void this.poll(), this.opts.pollMs ?? 30_000);
+      this.timer.unref?.();
+    }
+    this.schedule(2000);
+  }
+
+  stop(): void {
+    this.core.off('change', this.onChange);
+    if (this.timer) clearInterval(this.timer);
+    if (this.debounce) clearTimeout(this.debounce);
+    this.timer = this.debounce = null;
+  }
+
+  private schedule(ms: number) {
+    if (this.debounce) clearTimeout(this.debounce);
+    this.debounce = setTimeout(() => void this.syncNow().catch(() => undefined), ms);
+    this.debounce.unref?.();
+  }
+
+  /** Cheap check: did any file of another computer change since the last run? */
+  private poll() {
+    const dir = this.dir();
+    if (!dir) return;
+    try {
+      if (this.fingerprint(dir) !== this.seen) void this.syncNow().catch(() => undefined);
+    } catch (e) {
+      this.status.lastError = (e as Error).message;
+    }
+  }
+
+  private dir(): string | null {
+    const f = this.settings().folder;
+    return f ? join(f, SYNC_DIR) : null;
+  }
+
+  private fingerprint(dir: string): string {
+    if (!existsSync(dir)) return '';
+    const own = `${this.settings().deviceId}.json`;
+    return readdirSync(dir)
+      .filter((f) => f.endsWith('.json') && f !== own)
+      .sort()
+      .map((f) => {
+        const st = statSync(join(dir, f));
+        return `${f}:${st.mtimeMs}:${st.size}`;
+      })
+      .join('|');
+  }
+
+  /** Merge the other computers' files into this one, then write this computer's file. */
+  syncNow(): Promise<SyncResult> {
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    this.running = (async () => {
+      // Yield first: without it the body (all synchronous) would finish and clear `running`
+      // before the assignment below, leaving a stale promise behind.
+      await Promise.resolve();
+      try {
+        let r = this.run();
+        while (this.again) {
+          this.again = false;
+          const n = this.run();
+          r = { changed: [...r.changed, ...n.changed], wrote: r.wrote || n.wrote, devices: n.devices };
+        }
+        return r;
+      } finally {
+        this.running = null;
+      }
+    })();
+    return this.running;
+  }
+
+  // ------------------------------------------------------------ the run
+
+  private run(): SyncResult {
+    const dir = this.dir();
+    if (!dir) return { changed: [], wrote: false, devices: [] };
+    try {
+      mkdirSync(dir, { recursive: true });
+      this.seen = this.fingerprint(dir);
+      const others = this.readOthers(dir);
+      const changed = this.merge(others);
+      const wrote = this.writeOwn(dir);
+      const devices = others.map((d) => ({ deviceId: d.deviceId, deviceName: d.deviceName, writtenAt: d.writtenAt }));
+      this.status = { lastSyncAt: new Date().toISOString(), lastError: null, lastChanges: changed.length ? changed : this.status.lastChanges, devices };
+      if (changed.length) {
+        this.opts.log?.(`sync: ${changed.join('; ')}`);
+        this.core.playbookChanged('sync');
+      }
+      return { changed, wrote, devices };
+    } catch (e) {
+      this.status.lastError = (e as Error).message;
+      throw e;
+    }
+  }
+
+  private readOthers(dir: string): DeviceFile[] {
+    const me = this.settings().deviceId;
+    const out: DeviceFile[] = [];
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.json') || f === `${me}.json`) continue;
+      try {
+        const d = JSON.parse(readFileSync(join(dir, f), 'utf8')) as DeviceFile;
+        if (d.format === FORMAT && d.deviceId && d.deviceId !== me) out.push(d);
+      } catch {
+        // Half-written or foreign file: try again next time.
+      }
+    }
+    return out;
+  }
+
+  private emailOf(accountId: string | null): string | null {
+    if (!accountId) return null;
+    return this.core.store.getAccount(accountId)?.email.toLowerCase() ?? null;
+  }
+  private accountIdOf(email: string): string | undefined {
+    return this.core.listAccounts().find((a) => a.email.toLowerCase() === email.toLowerCase())?.id;
+  }
+
+  /** This computer's state in the shared format. */
+  snapshot(): DeviceFile {
+    const s = this.settings();
+    const pb = this.core.playbook;
+    return {
+      format: FORMAT,
+      version: 1,
+      deviceId: s.deviceId,
+      deviceName: s.deviceName,
+      writtenAt: new Date().toISOString(),
+      guidelines: pb.listGuidelines().flatMap((g): SharedGuideline[] => {
+        const scopeValue = g.scope === 'account' ? this.emailOf(g.scopeValue) : g.scopeValue;
+        if (g.scope === 'account' && !scopeValue) return [];
+        return [{ uid: g.uid, updatedAt: g.updatedAt, updatedBy: g.updatedBy, title: g.title, body: g.body, scope: g.scope, scopeValue, enabled: g.enabled }];
+      }),
+      rules: pb.listRules().flatMap((r): SharedRule[] => {
+        const account = this.emailOf(r.accountId);
+        if (r.accountId && !account) return [];
+        return [{ uid: r.uid, updatedAt: r.updatedAt, updatedBy: r.updatedBy, name: r.name, account, enabled: r.enabled, match: r.match, conditions: r.conditions, actions: r.actions, stop: r.stop }];
+      }),
+      tombstones: pb.listTombstones(),
+      accounts: this.core.listAccounts().map((a) => ({ email: a.email.toLowerCase(), updatedAt: this.core.store.prefsUpdatedAt(a.id), prefs: sharedPrefs(a) })),
+    };
+  }
+
+  /** Write this computer's file when its content changed (atomically: temp file, then rename). */
+  private writeOwn(dir: string): boolean {
+    const snap = this.snapshot();
+    const body = JSON.stringify({ ...snap, writtenAt: '' });
+    const file = join(dir, `${snap.deviceId}.json`);
+    if (body === this.lastWritten && existsSync(file)) return false;
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, JSON.stringify(snap, null, 1));
+    renameSync(tmp, file);
+    this.lastWritten = body;
+    return true;
+  }
+
+  /** Apply what the other computers have and this one does not (newest change wins). Returns what changed. */
+  merge(others: DeviceFile[]): string[] {
+    const pb = this.core.playbook;
+    const changed: string[] = [];
+    const by = (d: { deviceName: string }) => `synchronizace (${d.deviceName})`;
+
+    // Newest version of each item across the other computers.
+    const newest = <T extends { uid: string; updatedAt: string }>(pick: (d: DeviceFile) => T[]) => {
+      const m = new Map<string, { item: T; from: DeviceFile }>();
+      for (const d of others) for (const it of pick(d) ?? []) if (!m.has(it.uid) || it.updatedAt > m.get(it.uid)!.item.updatedAt) m.set(it.uid, { item: it, from: d });
+      return m;
+    };
+    const remoteG = newest((d) => d.guidelines);
+    const remoteR = newest((d) => d.rules);
+    const tombs = new Map<string, { deletedAt: string; from: DeviceFile }>();
+    for (const d of others) for (const t of d.tombstones ?? []) {
+      const k = `${t.kind}|${t.uid}`;
+      if (!tombs.has(k) || t.deletedAt > tombs.get(k)!.deletedAt) tombs.set(k, { deletedAt: t.deletedAt, from: d });
+    }
+    const localTombs = new Map(pb.listTombstones().map((t) => [`${t.kind}|${t.uid}`, t.deletedAt]));
+
+    // First meeting: the same guideline/rule created on two computers separately gets one uid.
+    const remoteGKeys = new Map([...remoteG.values()].map(({ item }) => [guidelineKey(item), item.uid]));
+    for (const g of pb.listGuidelines()) {
+      if (remoteG.has(g.uid)) continue;
+      const uid = remoteGKeys.get(guidelineKey({ ...g, scopeValue: g.scope === 'account' ? this.emailOf(g.scopeValue) : g.scopeValue }));
+      if (uid && !pb.getByUid('guideline', uid)) pb.adoptUid('guideline', g.id, uid);
+    }
+    const remoteRKeys = new Map([...remoteR.values()].map(({ item }) => [ruleKey(item), item.uid]));
+    for (const r of pb.listRules()) {
+      if (remoteR.has(r.uid)) continue;
+      const uid = remoteRKeys.get(ruleKey({ ...r, account: this.emailOf(r.accountId) }));
+      if (uid && !pb.getByUid('rule', uid)) pb.adoptUid('rule', r.id, uid);
+    }
+
+    // Guidelines
+    for (const [uid, { item, from }] of remoteG) {
+      const tomb = tombs.get(`guideline|${uid}`);
+      if (tomb && tomb.deletedAt >= item.updatedAt) continue; // deleted after this change: handled below
+      if ((localTombs.get(`guideline|${uid}`) ?? '') >= item.updatedAt) continue; // deleted here later
+      const cur = pb.getByUid('guideline', uid);
+      if (cur && cur.updatedAt >= item.updatedAt) continue;
+      let scopeValue = item.scopeValue;
+      if (item.scope === 'account') {
+        const id = item.scopeValue ? this.accountIdOf(item.scopeValue) : undefined;
+        if (!id) continue; // that account is not on this computer
+        scopeValue = id;
+      }
+      const input: GuidelineInput = { title: item.title, body: item.body, scope: item.scope, scopeValue, enabled: item.enabled };
+      if (cur && same([cur.title, cur.body, cur.scope, cur.scopeValue, cur.enabled], [input.title, input.body, input.scope, input.scopeValue, input.enabled])) continue;
+      try {
+        pb.syncPutGuideline(uid, input, item.updatedAt, by(from));
+        changed.push(`${cur ? 'upraven' : 'přidán'} pokyn „${item.title}“`);
+      } catch (e) {
+        this.opts.log?.(`sync: guideline ${uid} skipped: ${(e as Error).message}`);
+      }
+    }
+
+    // Rules
+    for (const [uid, { item, from }] of remoteR) {
+      const tomb = tombs.get(`rule|${uid}`);
+      if (tomb && tomb.deletedAt >= item.updatedAt) continue;
+      if ((localTombs.get(`rule|${uid}`) ?? '') >= item.updatedAt) continue;
+      const cur = pb.getByUid('rule', uid);
+      if (cur && cur.updatedAt >= item.updatedAt) continue;
+      let accountId: string | null = null;
+      if (item.account) {
+        accountId = this.accountIdOf(item.account) ?? null;
+        if (!accountId) continue;
+      }
+      const input: RuleInput = { name: item.name, accountId, enabled: item.enabled, match: item.match, conditions: item.conditions, actions: item.actions, stop: item.stop };
+      if (cur && same([cur.name, cur.accountId, cur.enabled, cur.match, cur.conditions, cur.actions, cur.stop], [input.name, input.accountId, input.enabled, input.match, input.conditions, input.actions, input.stop])) continue;
+      try {
+        pb.syncPutRule(uid, input, item.updatedAt, by(from));
+        changed.push(`${cur ? 'upraveno' : 'přidáno'} pravidlo „${item.name}“`);
+      } catch (e) {
+        this.opts.log?.(`sync: rule ${uid} skipped: ${(e as Error).message}`);
+      }
+    }
+
+    // Deletions
+    for (const [k, { deletedAt, from }] of tombs) {
+      const [kind, uid] = k.split('|') as ['guideline' | 'rule', string];
+      const cur: Guideline | Rule | undefined = kind === 'guideline' ? pb.getByUid('guideline', uid) : pb.getByUid('rule', uid);
+      if (cur && cur.updatedAt > deletedAt) continue; // edited here after it was deleted there: keep it
+      if (!cur && (localTombs.get(k) ?? '') >= deletedAt) continue;
+      pb.syncDelete(kind, uid, deletedAt, by(from));
+      if (cur) changed.push(`smazán${kind === 'guideline' ? ' pokyn' : 'o pravidlo'} „${'title' in cur ? cur.title : cur.name}“`);
+    }
+    pb.pruneTombstones(new Date(Date.now() - TOMBSTONE_DAYS * 86400_000).toISOString());
+
+    // Shared account settings (AI permissions, signatures, trash), matched by e-mail address.
+    const prefs = new Map<string, { updatedAt: string; prefs: SharedAccountPrefs }>();
+    for (const d of others) for (const a of d.accounts ?? []) if (a.updatedAt && (!prefs.has(a.email) || a.updatedAt > prefs.get(a.email)!.updatedAt)) prefs.set(a.email, a);
+    for (const a of this.core.listAccounts()) {
+      const r = prefs.get(a.email.toLowerCase());
+      if (!r || r.updatedAt <= this.core.store.prefsUpdatedAt(a.id)) continue;
+      if (same(sharedPrefs(a), r.prefs)) {
+        this.core.store.touchPrefs(a.id, r.updatedAt);
+        continue;
+      }
+      this.core.applySharedPrefs(a.id, r.prefs, r.updatedAt);
+      changed.push(`nastavení účtu ${a.email}`);
+    }
+    return changed;
+  }
+}

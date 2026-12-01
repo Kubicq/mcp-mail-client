@@ -1,5 +1,5 @@
 import { BrowserWindow, dialog, nativeTheme, shell } from 'electron';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Agent, decide, decideApproval, decideProposal } from '../core/agent.js';
 import type { Guideline, GuidelineInput, ProposalStatus, Rule, RuleInput } from '../core/playbook.js';
@@ -10,6 +10,7 @@ import type { Account, AccountSettings, AiPolicy, NewAccountInput, SearchQuery, 
 import { mcpToken } from '../mcp/transport.js';
 import type { ChatContext, ChatService } from './chat.js';
 import { appInfo, checkForUpdate } from './about.js';
+import type { SyncService } from '../core/sync.js';
 
 export interface McpInfo {
   url: string | null;
@@ -32,7 +33,7 @@ export interface NodeCommand {
 
 export function createApi(
   core: EmailCore,
-  ctx: { mcp: () => { url: string | null; error: string | null }; cliPath: string; node: NodeCommand; chat: ChatService },
+  ctx: { mcp: () => { url: string | null; error: string | null }; cliPath: string; node: NodeCommand; chat: ChatService; sync: SyncService },
 ) {
   const user = new Agent(core, 'user', 'desktop');
   /** Remove the old copy of an edited draft (only ever a message in Drafts). */
@@ -215,6 +216,26 @@ export function createApi(
       }
       core.playbookChanged(kind, out.id);
       return out;
+    },
+    // synchronization with the user's other computers (a shared folder)
+    syncStatus: () => ctx.sync.getStatus(),
+    syncConfigure: (patch: { folder?: string | null; deviceName?: string }) => ctx.sync.configure(patch),
+    syncNow: async () => {
+      const r = await ctx.sync.syncNow();
+      return { ...r, status: ctx.sync.getStatus() };
+    },
+    /** Likely places for the shared folder on this computer (NAS drive Z:, Google Drive G:). */
+    syncFolderCandidates: () =>
+      [
+        ['Z:\\', 'Z: (NAS)'],
+        ['G:\\Můj disk', 'Google Disk (G:)'],
+        ['G:\\My Drive', 'Google Drive (G:)'],
+      ]
+        .filter(([p]) => existsSync(p!))
+        .map(([path, label]) => ({ path: path!, label: label! })),
+    pickSyncFolder: async () => {
+      const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()!, { properties: ['openDirectory', 'createDirectory'], title: 'Složka pro synchronizaci' });
+      return r.canceled ? null : (r.filePaths[0] ?? null);
     },
     // habits: rules suggested from what the user does with inbox mail
     habitSuggestions: () => core.habitSuggestions(),
