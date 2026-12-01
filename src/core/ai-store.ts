@@ -42,6 +42,9 @@ export interface Approval {
   result: unknown;
 }
 
+/** Id of a note in sync_tombstones. */
+export const noteUid = (accountId: string, scope: string, key: string) => `${accountId}|${scope}|${key}`;
+
 export type Priority = 'urgent' | 'high' | 'normal' | 'low';
 
 export interface Annotation {
@@ -55,11 +58,16 @@ export interface Annotation {
   notes: string | null;
   labels: string[];
   remindAt: string | null;
+  /** When the todo was ticked off; null = still open. */
+  todoDoneAt: string | null;
   updatedAt: string;
   updatedBy: string;
 }
 
-export type AnnotationPatch = Partial<Pick<Annotation, 'summary' | 'priority' | 'category' | 'todo' | 'notes' | 'labels' | 'remindAt'>>;
+export type AnnotationPatch = Partial<Pick<Annotation, 'summary' | 'priority' | 'category' | 'todo' | 'notes' | 'labels' | 'remindAt' | 'todoDoneAt'>>;
+
+/** Fields of a note as shared between computers. */
+export type AnnotationData = Pick<Annotation, 'summary' | 'priority' | 'category' | 'todo' | 'notes' | 'labels' | 'remindAt' | 'todoDoneAt'>;
 
 export interface Contact {
   address: string;
@@ -217,6 +225,7 @@ export class AiStore {
       notes: (r['notes'] as string | null) ?? null,
       labels: json(r['labels_json'], []),
       remindAt: (r['remind_at'] as string | null) ?? null,
+      todoDoneAt: (r['todo_done_at'] as string | null) ?? null,
       updatedAt: r['updated_at'] as string,
       updatedBy: r['updated_by'] as string,
     };
@@ -238,19 +247,34 @@ export class AiStore {
       notes: null,
       labels: [] as string[],
       remindAt: null,
+      todoDoneAt: null,
       ...(prev ?? {}),
       ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)),
     } as Annotation;
+    // A new todo text is a new, open todo.
+    if (patch.todo !== undefined && patch.todo !== prev?.todo && patch.todoDoneAt === undefined) next.todoDoneAt = null;
+    if (!next.todo) next.todoDoneAt = null;
+    this.write(accountId, scope, key, next, new Date().toISOString(), by, prev);
+    return { previous: prev ?? null, current: this.getAnnotation(accountId, scope, key) ?? null };
+  }
+
+  /** Store a note as given (also with another computer's time of change); an empty note is deleted. */
+  private write(accountId: string, scope: 'message' | 'thread', key: string, next: AnnotationData, updatedAt: string, by: string, prev?: Annotation) {
     const empty = !next.summary && !next.priority && !next.category && !next.todo && !next.notes && !next.labels?.length && !next.remindAt;
     if (empty) {
       this.db.run('DELETE FROM annotations WHERE account_id = ? AND scope = ? AND key = ?', [accountId, scope, key]);
+      if (prev) this.db.run(`INSERT OR REPLACE INTO sync_tombstones (kind, uid, deleted_at) VALUES ('note', ?, ?)`, [noteUid(accountId, scope, key), updatedAt]);
     } else {
+      const remindAt = next.remindAt ? new Date(next.remindAt).toISOString() : null;
+      // A changed reminder time is a new reminder: it may be shown again.
+      const reminded = prev && prev.remindAt === remindAt ? (this.db.get('SELECT reminded_at FROM annotations WHERE account_id = ? AND scope = ? AND key = ?', [accountId, scope, key])?.['reminded_at'] ?? null) : null;
       this.db.run(
-        `INSERT INTO annotations (account_id, scope, key, summary, priority, category, todo, notes, labels_json, remind_at, updated_at, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO annotations (account_id, scope, key, summary, priority, category, todo, notes, labels_json, remind_at, updated_at, updated_by, todo_done_at, reminded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(account_id, scope, key) DO UPDATE SET summary = excluded.summary, priority = excluded.priority,
            category = excluded.category, todo = excluded.todo, notes = excluded.notes, labels_json = excluded.labels_json,
-           remind_at = excluded.remind_at, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+           remind_at = excluded.remind_at, updated_at = excluded.updated_at, updated_by = excluded.updated_by,
+           todo_done_at = excluded.todo_done_at, reminded_at = excluded.reminded_at`,
         [
           accountId,
           scope,
@@ -261,13 +285,42 @@ export class AiStore {
           next.todo,
           next.notes,
           JSON.stringify(next.labels ?? []),
-          next.remindAt ? new Date(next.remindAt).toISOString() : null,
-          new Date().toISOString(),
+          remindAt,
+          updatedAt,
           by,
+          next.todoDoneAt ?? null,
+          reminded as string | null,
         ],
       );
+      this.db.run(`DELETE FROM sync_tombstones WHERE kind = 'note' AND uid = ?`, [noteUid(accountId, scope, key)]);
     }
-    return { previous: prev ?? null, current: this.getAnnotation(accountId, scope, key) ?? null };
+  }
+
+  /** A note as another computer has it (synchronization); keeps its time of change. */
+  syncPutAnnotation(accountId: string, scope: 'message' | 'thread', key: string, data: AnnotationData, updatedAt: string, by: string): void {
+    this.write(accountId, scope, key, data, updatedAt, by, this.getAnnotation(accountId, scope, key));
+  }
+
+  /** A note deleted on another computer. */
+  syncDeleteAnnotation(accountId: string, scope: 'message' | 'thread', key: string, deletedAt: string): void {
+    this.db.run('DELETE FROM annotations WHERE account_id = ? AND scope = ? AND key = ?', [accountId, scope, key]);
+    this.db.run(`INSERT OR REPLACE INTO sync_tombstones (kind, uid, deleted_at) VALUES ('note', ?, ?)`, [noteUid(accountId, scope, key), deletedAt]);
+  }
+
+  /** Every note (synchronization). */
+  allAnnotations(): Annotation[] {
+    return this.db.all('SELECT * FROM annotations').map((r) => this.rowToAnnotation(r));
+  }
+
+  /** Reminders whose time has come and that this computer has not shown yet. */
+  dueReminders(now = new Date().toISOString()): Annotation[] {
+    return this.db
+      .all(`SELECT * FROM annotations WHERE remind_at IS NOT NULL AND remind_at <= ? AND reminded_at IS NULL ORDER BY remind_at`, [now])
+      .map((r) => this.rowToAnnotation(r));
+  }
+
+  markReminded(accountId: string, scope: 'message' | 'thread', key: string, at = new Date().toISOString()): void {
+    this.db.run('UPDATE annotations SET reminded_at = ? WHERE account_id = ? AND scope = ? AND key = ?', [at, accountId, scope, key]);
   }
 
   /** Restore an annotation to an exact earlier state (used by undo). */
@@ -291,7 +344,7 @@ export class AiStore {
     if (f.priority) where.push('priority = ?'), p.push(f.priority);
     if (f.category) where.push('category = ?'), p.push(f.category);
     if (f.label) where.push('EXISTS (SELECT 1 FROM json_each(labels_json) l WHERE l.value = ?)'), p.push(f.label);
-    if (f.hasTodo) where.push("todo IS NOT NULL AND todo != ''");
+    if (f.hasTodo) where.push("todo IS NOT NULL AND todo != '' AND todo_done_at IS NULL");
     if (f.remindBefore) where.push('remind_at IS NOT NULL AND remind_at <= ?'), p.push(new Date(f.remindBefore).toISOString());
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
     return this.db

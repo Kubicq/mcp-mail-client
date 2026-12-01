@@ -151,3 +151,52 @@ test('a computer joining later: same items created separately are merged, its ow
   assert.deepEqual(a.core.playbook.listRules().map((r) => r.name), ['Spam'], 'a rule for an account A does not have stays on B');
   assert.deepEqual(a.core.playbook.listGuidelines().map((g) => g.title), ['Jazyk']);
 });
+
+test('notes travel too: todo ticked off on one computer, deleted on another', async () => {
+  const a = await computer('a', ['x@firma.cz']);
+  const b = await computer('b', ['x@firma.cz']);
+  const accA = a.acc('x@firma.cz');
+  const accB = b.acc('x@firma.cz');
+  a.core.ai.setAnnotation(accA, 'thread', '<root@firma.cz>', { summary: 'Nabídka', todo: 'Odpovědět', priority: 'high', remindAt: '2026-12-02T08:00:00.000Z' }, 'claude-code');
+  await a.sync.syncNow();
+  assert.deepEqual((await b.sync.syncNow()).changed, ['poznámky: 1 nová nebo upravená']);
+  const nb = b.core.ai.getAnnotation(accB, 'thread', '<root@firma.cz>')!;
+  assert.equal(nb.todo, 'Odpovědět');
+  assert.equal(nb.remindAt, '2026-12-02T08:00:00.000Z');
+
+  await tick();
+  b.core.ai.setAnnotation(accB, 'thread', '<root@firma.cz>', { todoDoneAt: new Date().toISOString() }, 'desktop');
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.ok(a.core.ai.getAnnotation(accA, 'thread', '<root@firma.cz>')!.todoDoneAt, 'ticked off on A too');
+  assert.deepEqual((await b.sync.syncNow()).changed, [], 'nothing bounces');
+
+  await tick();
+  a.core.ai.setAnnotation(accA, 'thread', '<root@firma.cz>', { summary: null, todo: null, priority: null, remindAt: null }, 'desktop');
+  await a.sync.syncNow();
+  assert.deepEqual((await b.sync.syncNow()).changed, ['smazané poznámky: 1']);
+  assert.equal(b.core.ai.getAnnotation(accB, 'thread', '<root@firma.cz>'), undefined);
+  await a.sync.syncNow();
+  assert.equal(a.core.ai.getAnnotation(accA, 'thread', '<root@firma.cz>'), undefined, 'does not come back');
+});
+
+test('reminders: due once per computer; a new time or a new todo starts over', async () => {
+  const a = await computer('a', ['x@firma.cz']);
+  const acc = a.acc('x@firma.cz');
+  const ai = a.core.ai;
+  ai.setAnnotation(acc, 'thread', 't1', { todo: 'Zavolat', remindAt: '2020-01-01T08:00:00.000Z' }, 'desktop');
+  ai.setAnnotation(acc, 'thread', 't2', { todo: 'Později', remindAt: '2999-01-01T08:00:00.000Z' }, 'desktop');
+  assert.deepEqual(ai.dueReminders().map((x) => x.key), ['t1']);
+  ai.markReminded(acc, 'thread', 't1');
+  assert.deepEqual(ai.dueReminders(), []);
+  ai.setAnnotation(acc, 'thread', 't1', { notes: 'jen poznámka' }, 'desktop');
+  assert.deepEqual(ai.dueReminders(), [], 'other edits keep it shown');
+  ai.setAnnotation(acc, 'thread', 't1', { remindAt: '2020-01-02T08:00:00.000Z' }, 'desktop');
+  assert.deepEqual(ai.dueReminders().map((x) => x.key), ['t1'], 'moved reminder shows again');
+
+  ai.setAnnotation(acc, 'thread', 't1', { todoDoneAt: '2026-12-01T10:00:00.000Z' }, 'desktop');
+  assert.equal(ai.listAnnotations({ hasTodo: true }).length, 1, 'only t2 is open');
+  ai.setAnnotation(acc, 'thread', 't1', { todo: 'Zavolat znovu' }, 'desktop');
+  assert.equal(ai.getAnnotation(acc, 'thread', 't1')!.todoDoneAt, null, 'a new todo is open again');
+  assert.deepEqual(a.core.notesOverview('todo').counts, { all: 2, todo: 2, reminders: 2, due: 1, important: 0 });
+});

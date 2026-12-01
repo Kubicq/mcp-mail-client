@@ -532,7 +532,8 @@ export function createMcpServer(core: EmailCore, opts: { client?: string } = {})
       todo: z.string().nullable().optional(),
       notes: z.string().nullable().optional(),
       labels: z.array(z.string()).optional(),
-      remind_at: z.string().nullable().optional().describe('ISO date-time; shows up in list_annotations(due=true) and inbox_overview'),
+      remind_at: z.string().nullable().optional().describe('ISO date-time; the user gets a desktop notification then; also in list_annotations(due=true) and inbox_overview'),
+      todo_done: z.boolean().optional().describe('Tick the todo off (true) or reopen it (false)'),
     },
     (a) =>
       agent.annotate(a.message_id, a.scope ?? 'thread', {
@@ -543,6 +544,7 @@ export function createMcpServer(core: EmailCore, opts: { client?: string } = {})
         notes: a.notes,
         labels: a.labels,
         remindAt: a.remind_at,
+        todoDoneAt: a.todo_done === undefined ? undefined : a.todo_done ? new Date().toISOString() : null,
       }),
     { idempotent: true },
   );
@@ -555,7 +557,7 @@ export function createMcpServer(core: EmailCore, opts: { client?: string } = {})
       priority: z.enum(['urgent', 'high', 'normal', 'low']).optional(),
       category: z.string().optional(),
       label: z.string().optional(),
-      has_todo: z.boolean().optional(),
+      has_todo: z.boolean().optional().describe('Only notes with an open (not ticked off) todo'),
       due: z.boolean().optional().describe('Only reminders due now'),
       limit: z.number().int().max(500).optional(),
     },

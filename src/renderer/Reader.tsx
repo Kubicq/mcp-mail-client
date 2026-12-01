@@ -68,10 +68,16 @@ function TextBody({ text }: { text: string }) {
   return <div className="text-body">{parts}</div>;
 }
 
+/** ISO time → value of an <input type="datetime-local"> in local time. */
+const toLocalInput = (iso: string) => {
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
 function AnnotationCard({ m, guard, onSaved }: { m: MessageView; guard: Guard; onSaved: () => void }) {
   const a = m.annotations.thread ?? m.annotations.message;
   const [edit, setEdit] = useState(false);
-  const [form, setForm] = useState({ summary: a?.summary ?? '', priority: a?.priority ?? '', todo: a?.todo ?? '', notes: a?.notes ?? '', remindAt: a?.remindAt?.slice(0, 16) ?? '' });
+  const [form, setForm] = useState({ summary: a?.summary ?? '', priority: a?.priority ?? '', todo: a?.todo ?? '', notes: a?.notes ?? '', remindAt: a?.remindAt ? toLocalInput(a.remindAt) : '' });
   if (!a && !edit)
     return (
       <button className="link add-note" onClick={() => setEdit(true)}>
@@ -92,7 +98,19 @@ function AnnotationCard({ m, guard, onSaved }: { m: MessageView; guard: Guard; o
           </button>
         </div>
         {a.summary && <p>{a.summary}</p>}
-        {a.todo && <p className="todo">☐ {a.todo}</p>}
+        {a.todo && (
+          <label className={`check todo-check ${a.todoDoneAt ? 'done' : ''}`}>
+            <input
+              type="checkbox"
+              checked={!!a.todoDoneAt}
+              onChange={async (e) => {
+                await guard(api.annotate(m.id, 'thread', { todoDoneAt: e.target.checked ? new Date().toISOString() : null }), e.target.checked ? 'Úkol hotový' : undefined);
+                onSaved();
+              }}
+            />
+            {a.todo}
+          </label>
+        )}
         {a.notes && <p className="muted">{a.notes}</p>}
         {a.labels.length > 0 && <p>{a.labels.map((l) => <span key={l} className="tag">{l}</span>)}</p>}
       </div>

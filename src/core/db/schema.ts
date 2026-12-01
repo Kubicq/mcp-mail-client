@@ -258,4 +258,8 @@ export const MIGRATIONS: string[] = [
   -- here; null = never (then another computer's version wins).
   ALTER TABLE accounts ADD COLUMN prefs_updated_at TEXT;
   `,
+  /* v7: notes – finished todos, reminders already shown on this computer */ `
+  ALTER TABLE annotations ADD COLUMN todo_done_at TEXT;
+  ALTER TABLE annotations ADD COLUMN reminded_at TEXT;
+  `,
 ];

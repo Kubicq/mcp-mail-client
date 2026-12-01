@@ -179,7 +179,8 @@ export type ChangeKind =
   | 'account.updated'
   | 'account.removed'
   | 'message.sent'
-  | 'playbook.updated';
+  | 'playbook.updated'
+  | 'annotation.updated';
 
 export interface Change {
   seq: number;

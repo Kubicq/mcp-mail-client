@@ -53,7 +53,7 @@ složku, kterou vidí všechny: síťový disk (např. **Z:**), **Google Disk** 
 Aplikace sama nabídne Z: a Google Disk, pokud je najde; jinak **Vybrat složku…**. Na ostatních počítačích
 vyber stejné místo.
 
-- Sdílí se **pokyny pro AI**, **pravidla pošty** a u účtů **oprávnění AI, podpisy, formát zpráv a mazání koše**.
+- Sdílí se **pokyny pro AI**, **pravidla pošty**, **poznámky a úkoly** a u účtů **oprávnění AI, podpisy, formát zpráv a mazání koše**.
   Účty se párují podle e-mailové adresy, takže je na každém počítači přidej se stejnou adresou.
 - **Nesdílí se** hesla, nastavení serverů, kolik dní stahovat, pošta (ta je na serveru), deník akcí, vzhled ani rozložení.
 - Změna se na ostatní počítače dostane do minuty (podle toho, jak rychle složku přenáší disk nebo Google Disk).
@@ -107,7 +107,22 @@ vyber stejné místo.
 - **Vlákno:** rozbal „Vlákno: N zpráv“ pro přehled celé konverzace.
 - **Přílohy:** kliknutím otevřeš, ikonou ⤓ uložíš jinam.
 - **Poznámka k vláknu:** vlastní shrnutí, priorita, úkol a připomínka. Stejné poznámky si zapisuje i AI;
-  zůstávají jen u tebe, na server se neposílají.
+  zůstávají jen u tebe, na server se neposílají. Úkol odškrtneš zaškrtávátkem přímo v poznámce.
+
+### Poznámky a úkoly
+
+Stránka **Poznámky a úkoly** v levém panelu ukazuje všechny poznámky pohromadě, tvoje i od AI:
+
+- filtry **Otevřené úkoly**, **Připomínky** (nejbližší nahoře, prošlé zvýrazněné), **Důležité** (naléhavá
+  a vysoká priorita) a **Všechny**;
+- kliknutím na předmět otevřeš zprávu; úkol odškrtneš rovnou v seznamu;
+- **Připomenout… / Odložit…** nastaví připomínku (za hodinu, zítra v 8:00, v pondělí v 8:00 nebo vlastní čas),
+  **Bez připomínky** ji zruší, **Smazat** odstraní celou poznámku.
+
+Když připomínka nastane, ukáže Windows upozornění; kliknutím na něj se zpráva otevře. Počet prošlých
+připomínek svítí u **Poznámky a úkoly** v levém panelu. Upozornění chodí jen při běžící aplikaci; připomínka,
+která prošla, když byla vypnutá, se ozve po spuštění. AI může úkoly taky odškrtávat a hledat (např. „co mám
+rozdělaného?“). Při zapnuté synchronizaci se poznámky přenášejí i na další počítače.
 
 ---
 

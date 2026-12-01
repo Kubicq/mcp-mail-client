@@ -216,6 +216,7 @@ export class Agent {
     const key = scope === 'thread' ? s.threadId : (s.messageId ?? `local:${s.id}`);
     const r = this.core.ai.setAnnotation(s.accountId, scope, key, patch, this.client || this.actor);
     this.audit('annotate', s.accountId, { messageId, scope, patch }, { key }, { type: 'annotation', accountId: s.accountId, scope, key, previous: r.previous });
+    this.core.emit('change', this.core.store.recordChange('annotation.updated', s.accountId, key, { scope, messageId }));
     return r.current;
   }
 
@@ -290,6 +291,7 @@ export class Agent {
       }
       case 'annotation':
         this.core.ai.restoreAnnotation(u.accountId, u.scope, u.key, u.previous as never);
+        this.core.emit('change', this.core.store.recordChange('annotation.updated', u.accountId, u.key, { scope: u.scope }));
         break;
       case 'folder_create':
         await this.core.deleteFolder(u.accountId, u.path);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, onChange, type AccountView, type FolderView, type MessageSummary, type SendInput } from './api.js';
+import { api, onChange, onOpenMessage, type AccountView, type FolderView, type MessageSummary, type SendInput } from './api.js';
 import { Sidebar, type Mailbox, type TagInfo } from './Sidebar.js';
 import { MessageList, type Filters } from './MessageList.js';
 import { Reader } from './Reader.js';
@@ -7,6 +7,7 @@ import { Compose } from './Compose.js';
 import { Settings } from './Settings.js';
 import { Approvals, Activity } from './AiViews.js';
 import { Playbook } from './Playbook.js';
+import { Notes, useDueNotes } from './Notes.js';
 import { ChatPanel } from './ChatPanel.js';
 import { Splitter } from './Splitter.js';
 import { NewFolderDialog } from './FolderSelect.js';
@@ -15,7 +16,7 @@ import { ContextMenu, type MenuItem } from './ContextMenu.js';
 import { QuickRuleDialog, domainOf, type QuickRuleRequest } from './QuickRule.js';
 import { folderLabels } from './util.js';
 
-export type View = { kind: 'mail' } | { kind: 'settings' } | { kind: 'approvals' } | { kind: 'activity' } | { kind: 'playbook' };
+export type View = { kind: 'mail' } | { kind: 'settings' } | { kind: 'approvals' } | { kind: 'activity' } | { kind: 'playbook' } | { kind: 'notes' };
 
 const PAGE = 100;
 
@@ -129,6 +130,14 @@ export function App() {
     setLimit(PAGE);
   };
   const openTag = (tag: string) => openMailbox({ folder: '', tag });
+  /** Open one message in the reader (from a note or a reminder notification). */
+  const openMessage = useCallback((id: number) => {
+    setView({ kind: 'mail' });
+    setSelected([id]);
+    setActiveId(id);
+  }, []);
+  useEffect(() => onOpenMessage(openMessage), [openMessage]);
+  const dueNotes = useDueNotes();
   const closeTag = () => openMailbox(lastFolder.current);
   const filtersOn = !!(filters.text || filters.unread || filters.flagged || filters.attachments);
   const clearFilters = () => {
@@ -378,6 +387,7 @@ export function App() {
         mailbox={mailbox}
         view={view}
         pendingApprovals={pendingApprovals}
+        dueNotes={dueNotes}
         syncing={syncing}
         onMailbox={openMailbox}
         onView={setView}
@@ -441,6 +451,7 @@ export function App() {
       {view.kind === 'approvals' && <Approvals guard={guard} onChanged={loadAccounts} accounts={accounts} />}
       {view.kind === 'playbook' && <Playbook accounts={accounts} folders={folders} guard={guard} />}
       {view.kind === 'activity' && <Activity guard={guard} />}
+      {view.kind === 'notes' && <Notes guard={guard} onOpen={openMessage} />}
       </main>
       {chatOpen && <Splitter size="chatWidth" axis="x" direction={-1} label="Šířka chatu" />}
       <ChatPanel

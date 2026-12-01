@@ -79,6 +79,38 @@ function notifier() {
   };
 }
 
+/**
+ * Reminders from notes: once a minute, show a Windows notification for each reminder whose time has
+ * come (once per computer); clicking it opens the message.
+ */
+function startReminders(c: EmailCore): NodeJS.Timeout {
+  const check = () => {
+    try {
+      for (const a of c.ai.dueReminders()) {
+        c.ai.markReminded(a.accountId, a.scope, a.key);
+        const m = c.noteMessage(a);
+        const n = new Notification({
+          title: `Připomínka: ${m?.subject || a.summary || 'poznámka'}`,
+          body: [a.todo && !a.todoDoneAt ? `☐ ${a.todo}` : '', a.summary ?? '', m?.from ? `Od ${m.from.name || m.from.address}` : ''].filter(Boolean).join('\n'),
+        });
+        n.on('click', () => {
+          if (!win) return;
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+          if (m) win.webContents.send('app:open-message', m.id);
+        });
+        n.show();
+        c.emit('change', c.store.recordChange('annotation.updated', a.accountId, a.key, { reminded: true }));
+      }
+    } catch (e) {
+      console.log('reminders failed', (e as Error).message);
+    }
+  };
+  setTimeout(check, 5000);
+  return setInterval(check, 60_000);
+}
+
 async function start() {
   const dataDir = defaultDataDir();
   core = new EmailCore({ dataDir, secrets: new SafeStorageSecretStore(dataDir), log: (m, e) => console.log(m, e ?? '') });
@@ -122,6 +154,7 @@ async function start() {
   createWindow();
   core.startSync();
   sync.start();
+  startReminders(core);
 }
 
 app.whenReady().then(start);

@@ -1512,3 +1512,62 @@ select.inline {
 .actions.wrap.left {
   justify-content: flex-start;
 }
+.todo-check {
+  margin: 6px 0;
+  align-items: flex-start;
+  font-size: 14px;
+}
+.todo-check input {
+  margin-top: 3px;
+}
+.todo-check.done {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.note-row {
+  border-left: 3px solid var(--border);
+}
+.note-row.prio-urgent {
+  border-left-color: var(--danger);
+}
+.note-row.prio-high {
+  border-left-color: #e08a1e;
+}
+.note-row.due {
+  background: var(--accent-soft);
+}
+.note-row .note-main {
+  min-width: 0;
+}
+.note-row .note-main p {
+  margin: 6px 0 0;
+}
+.note-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.note-title .subject {
+  font-weight: 600;
+  font-size: 15px;
+  text-align: left;
+}
+.pill.due {
+  background: var(--danger);
+  color: #fff;
+  border-color: var(--danger);
+}
+.snooze {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 10px;
+}
+.snooze input {
+  width: auto;
+}
+button.link.danger-link {
+  color: var(--danger);
+}

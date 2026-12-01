@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from './db/database.js';
 import { Store } from './store.js';
-import { AiStore } from './ai-store.js';
+import { AiStore, type Annotation, type AnnotationPatch } from './ai-store.js';
 import { Agent } from './agent.js';
 import { PlaybookStore, ruleMatches, type MatchableMessage, type Rule, type RuleInput } from './playbook.js';
 import { stripQuoted } from './extract.js';
@@ -699,6 +699,61 @@ export class EmailCore extends EventEmitter<CoreEvents> {
         this.log('habit record failed', (e as Error).message);
       }
     };
+  }
+
+  // ------------------------------------------------------------------ notes
+
+  /** The message a note belongs to: the newest message of its thread, or the message itself. */
+  noteMessage(a: Pick<Annotation, 'accountId' | 'scope' | 'key'>): MessageSummary | undefined {
+    if (a.scope === 'thread') return this.store.search({ accountId: a.accountId, threadId: a.key, order: 'newest', limit: 1 }).messages[0];
+    const id = a.key.startsWith('local:') ? Number(a.key.slice(6)) : this.store.findByMessageId(a.accountId, a.key);
+    return id ? this.store.getSummary(id) : undefined;
+  }
+
+  /**
+   * All notes with their message, for the "Poznámky a úkoly" page. filter: open todos, reminders
+   * (soonest first), important (urgent/high); counts are for the filter chips and the sidebar badge.
+   */
+  notesOverview(filter: 'all' | 'todo' | 'reminders' | 'important' = 'all') {
+    const now = new Date().toISOString();
+    const all = this.ai.listAnnotations({ limit: 500 });
+    const open = (a: Annotation) => !!a.todo && !a.todoDoneAt;
+    const important = (a: Annotation) => a.priority === 'urgent' || a.priority === 'high';
+    const pick = filter === 'todo' ? all.filter(open) : filter === 'reminders' ? all.filter((a) => a.remindAt) : filter === 'important' ? all.filter(important) : all;
+    if (filter === 'reminders') pick.sort((a, b) => (a.remindAt! < b.remindAt! ? -1 : 1));
+    else pick.sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
+    const accounts = new Map(this.listAccounts().map((x) => [x.id, x.name]));
+    return {
+      counts: {
+        all: all.length,
+        todo: all.filter(open).length,
+        reminders: all.filter((a) => a.remindAt).length,
+        due: all.filter((a) => a.remindAt && a.remindAt <= now).length,
+        important: all.filter(important).length,
+      },
+      notes: pick.map((a) => {
+        const m = this.noteMessage(a);
+        return {
+          ...a,
+          due: !!a.remindAt && a.remindAt <= now,
+          accountName: accounts.get(a.accountId) ?? a.accountId,
+          messageId: m?.id ?? null,
+          subject: m?.subject ?? null,
+          from: m?.from ?? null,
+          date: m?.date ?? null,
+        };
+      }),
+    };
+  }
+
+  /** Change a note from the notes page (tick off, snooze, delete); audited and undoable like any other. */
+  updateNote(a: Pick<Annotation, 'accountId' | 'scope' | 'key'>, patch: AnnotationPatch, by: string) {
+    const m = this.noteMessage(a);
+    if (m) return new Agent(this, 'user', by).annotate(m.id, a.scope, patch);
+    // The message is not on this computer (e.g. a note from another one): change the note directly.
+    const r = this.ai.setAnnotation(a.accountId, a.scope, a.key, patch, by);
+    this.emit('change', this.store.recordChange('annotation.updated', a.accountId, a.key, { scope: a.scope }));
+    return r.current;
   }
 
   /** Rules suggested from the user's habits (see HabitStore.suggestions). */

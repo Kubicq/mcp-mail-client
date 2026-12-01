@@ -29,7 +29,8 @@ daná oprávnění pro každý účet, odeslání může čekat na tvé schvále
 | **Organizace** | Nabídka na pravý klik, přesuny, archiv, spam, štítky s barvami, „Vše od odesílatele“ jednorázově pro adresu nebo doménu. |
 | **Koš** | Delete přesouvá do koše, v koši maže trvale; automatické vyprazdňování po 7–90 dnech, „Vysypat koš“. |
 | **Pravidla** | Podmínky (od, komu, předmět, text, příloha) → přesun, přečteno, hvězdička, štítek. Běží samy na novou poštu, i bez AI. Aplikace navrhuje pravidla podle toho, co se zprávami opakovaně děláš (deník akcí jen lokálně). |
-| **Více počítačů** | Pokyny, pravidla a oprávnění AI se sdílejí přes společnou složku (NAS, Google Disk); každý počítač zapisuje svůj soubor, platí novější změna. |
+| **Poznámky a úkoly** | Poznámky k vláknům (shrnutí, priorita, úkol, připomínka) od tebe i AI; přehled s filtry, odškrtávání úkolů, upozornění Windows při připomínce. |
+| **Více počítačů** | Pokyny, pravidla, poznámky a oprávnění AI se sdílejí přes společnou složku (NAS, Google Disk); každý počítač zapisuje svůj soubor, platí novější změna. |
 | **Vzhled** | Světlý / tmavý / podle systému; rozložení ve sloupcích nebo pod sebou, šířky a výšky panelů nastavitelné tažením; klávesové zkratky jako v Gmailu. |
 
 ### AI (přes MCP)

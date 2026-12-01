@@ -271,6 +271,9 @@ export function createApi(
     audit: (opts: { limit?: number; actor?: 'ai' | 'user' } = {}) => core.ai.listAudit({ limit: opts.limit ?? 200, actor: opts.actor }),
     undo: (auditId: number) => user.undo(auditId),
     annotations: () => core.ai.listAnnotations({ limit: 200 }),
+    // notes page: all notes with their message; tick off, snooze, delete
+    notes: (filter: 'all' | 'todo' | 'reminders' | 'important' = 'all') => core.notesOverview(filter),
+    updateNote: (note: { accountId: string; scope: 'message' | 'thread'; key: string }, patch: AnnotationPatch) => core.updateNote(note, patch, 'desktop'),
     // in-app chat (answers stream back as 'chat:event')
     chatProviders: () => ctx.chat.providers(),
     chatSend: (chatId: string, providerId: string, text: string, context?: ChatContext) => ctx.chat.send(chatId, providerId, text, context),

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { sharedPrefs, type EmailCore, type SharedAccountPrefs } from './core.js';
 import type { Guideline, GuidelineInput, Rule, RuleInput } from './playbook.js';
 import type { Row } from './db/database.js';
+import type { AnnotationData } from './ai-store.js';
 
 /**
  * Sharing guidelines, rules and the AI settings of accounts between computers through an ordinary
@@ -55,6 +56,19 @@ interface SharedRule {
   stop: boolean;
 }
 
+interface SharedNote {
+  /** e-mail|scope|key */
+  uid: string;
+  updatedAt: string;
+  updatedBy: string;
+  account: string;
+  scope: 'message' | 'thread';
+  key: string;
+  /** Message-ID of the newest message of the thread: finds the thread when its id differs here. */
+  anchor: string | null;
+  data: AnnotationData;
+}
+
 interface DeviceFile {
   format: typeof FORMAT;
   version: 1;
@@ -63,8 +77,10 @@ interface DeviceFile {
   writtenAt: string;
   guidelines: SharedGuideline[];
   rules: SharedRule[];
-  tombstones: { kind: 'guideline' | 'rule'; uid: string; deletedAt: string }[];
+  tombstones: { kind: 'guideline' | 'rule' | 'note'; uid: string; deletedAt: string }[];
   accounts: { email: string; updatedAt: string; prefs: SharedAccountPrefs }[];
+  /** Notes on threads and messages (summary, priority, todo, reminder). */
+  notes?: SharedNote[];
 }
 
 export interface SyncDevice {
@@ -109,7 +125,7 @@ export class SyncService {
   private onChange = (c: { kind: string; data?: Record<string, unknown> }) => {
     // Local edits of guidelines, rules or account settings: share them soon. Our own imports also
     // land here; the next run then finds nothing new and writes nothing.
-    if (c.kind === 'playbook.updated' || c.kind === 'account.updated' || c.kind === 'account.added' || c.kind === 'account.removed') this.schedule(1500);
+    if (c.kind === 'playbook.updated' || c.kind === 'annotation.updated' || c.kind === 'account.updated' || c.kind === 'account.added' || c.kind === 'account.removed') this.schedule(1500);
   };
 
   constructor(
@@ -306,7 +322,31 @@ export class SyncService {
         if (r.accountId && !account) return [];
         return [{ uid: r.uid, updatedAt: r.updatedAt, updatedBy: r.updatedBy, name: r.name, account, enabled: r.enabled, match: r.match, conditions: r.conditions, actions: r.actions, stop: r.stop }];
       }),
-      tombstones: pb.listTombstones(),
+      tombstones: pb.listTombstones().flatMap((t) => {
+        if (t.kind !== 'note') return [t];
+        // Notes are kept per local account id; on disk they go by e-mail address.
+        const [acc, ...rest] = t.uid.split('|');
+        const email = this.emailOf(acc ?? null);
+        return email ? [{ ...t, uid: [email, ...rest].join('|') }] : [];
+      }),
+      notes: this.core.ai.allAnnotations().flatMap((a): SharedNote[] => {
+        const email = this.emailOf(a.accountId);
+        if (!email) return [];
+        const m = this.core.noteMessage(a);
+        const { summary, priority, category, todo, notes, labels, remindAt, todoDoneAt } = a;
+        return [
+          {
+            uid: `${email}|${a.scope}|${a.key}`,
+            updatedAt: a.updatedAt,
+            updatedBy: a.updatedBy,
+            account: email,
+            scope: a.scope,
+            key: a.key,
+            anchor: m?.messageId ?? null,
+            data: { summary, priority, category, todo, notes, labels, remindAt, todoDoneAt },
+          },
+        ];
+      }),
       accounts: this.core.listAccounts().map((a) => ({ email: a.email.toLowerCase(), updatedAt: this.core.store.prefsUpdatedAt(a.id), prefs: sharedPrefs(a) })),
     };
   }
@@ -406,7 +446,8 @@ export class SyncService {
 
     // Deletions
     for (const [k, { deletedAt, from }] of tombs) {
-      const [kind, uid] = k.split('|') as ['guideline' | 'rule', string];
+      const [kind, uid] = k.split(/\|(.*)/s) as ['guideline' | 'rule' | 'note', string];
+      if (kind === 'note') continue;
       const cur: Guideline | Rule | undefined = kind === 'guideline' ? pb.getByUid('guideline', uid) : pb.getByUid('rule', uid);
       if (cur && cur.updatedAt > deletedAt) continue; // edited here after it was deleted there: keep it
       if (!cur && (localTombs.get(k) ?? '') >= deletedAt) continue;
@@ -414,6 +455,8 @@ export class SyncService {
       if (cur) changed.push(`smazán${kind === 'guideline' ? ' pokyn' : 'o pravidlo'} „${'title' in cur ? cur.title : cur.name}“`);
     }
     pb.pruneTombstones(new Date(Date.now() - TOMBSTONE_DAYS * 86400_000).toISOString());
+
+    changed.push(...this.mergeNotes(others, tombs, localTombs));
 
     // Shared account settings (AI permissions, signatures, trash), matched by e-mail address.
     const prefs = new Map<string, { updatedAt: string; prefs: SharedAccountPrefs }>();
@@ -428,6 +471,56 @@ export class SyncService {
       this.core.applySharedPrefs(a.id, r.prefs, r.updatedAt);
       changed.push(`nastavení účtu ${a.email}`);
     }
+    return changed;
+  }
+
+  /** Notes: newest change wins, deletions travel; matched to the local account by e-mail. */
+  private mergeNotes(others: DeviceFile[], tombs: Map<string, { deletedAt: string; from: DeviceFile }>, localTombs: Map<string, string>): string[] {
+    const ai = this.core.ai;
+    const changed: string[] = [];
+    let n = 0;
+    let removed = 0;
+    const newest = new Map<string, { note: SharedNote; from: DeviceFile }>();
+    for (const d of others) for (const x of d.notes ?? []) if (!newest.has(x.uid) || x.updatedAt > newest.get(x.uid)!.note.updatedAt) newest.set(x.uid, { note: x, from: d });
+    // Local tombstones are keyed by account id; compare by e-mail.
+    const localNoteTomb = (accountId: string, scope: string, key: string) => localTombs.get(`note|${accountId}|${scope}|${key}`) ?? '';
+
+    for (const { note, from } of newest.values()) {
+      const tomb = tombs.get(`note|${note.uid}`);
+      if (tomb && tomb.deletedAt >= note.updatedAt) continue;
+      const accountId = this.accountIdOf(note.account);
+      if (!accountId) continue;
+      let key = note.key;
+      if (note.scope === 'thread' && note.anchor && !this.core.store.search({ accountId, threadId: key, limit: 1 }).messages.length) {
+        const id = this.core.store.findByMessageId(accountId, note.anchor);
+        const s = id ? this.core.store.getSummary(id) : undefined;
+        if (s) key = s.threadId;
+      }
+      if (localNoteTomb(accountId, note.scope, key) >= note.updatedAt) continue;
+      const cur = ai.getAnnotation(accountId, note.scope, key);
+      if (cur && cur.updatedAt >= note.updatedAt) continue;
+      if (cur) {
+        const { summary, priority, category, todo, notes, labels, remindAt, todoDoneAt } = cur;
+        if (same({ summary, priority, category, todo, notes, labels, remindAt, todoDoneAt }, note.data)) continue;
+      }
+      ai.syncPutAnnotation(accountId, note.scope, key, note.data, note.updatedAt, `synchronizace (${from.deviceName})`);
+      n++;
+    }
+    for (const [k, { deletedAt }] of tombs) {
+      if (!k.startsWith('note|')) continue;
+      const [email, scope, ...rest] = k.slice(5).split('|');
+      const accountId = email ? this.accountIdOf(email) : undefined;
+      if (!accountId || (scope !== 'thread' && scope !== 'message')) continue;
+      const key = rest.join('|');
+      const cur = ai.getAnnotation(accountId, scope, key);
+      if (cur && cur.updatedAt > deletedAt) continue;
+      if (!cur && localNoteTomb(accountId, scope, key) >= deletedAt) continue;
+      ai.syncDeleteAnnotation(accountId, scope, key, deletedAt);
+      if (cur) removed++;
+    }
+    if (n) changed.push(`poznámky: ${n} ${n === 1 ? 'nová nebo upravená' : 'nových nebo upravených'}`);
+    if (removed) changed.push(`smazané poznámky: ${removed}`);
+    if (n || removed) this.core.emit('change', this.core.store.recordChange('annotation.updated', null, 'sync', { sync: true }));
     return changed;
   }
 }
