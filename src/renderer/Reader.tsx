@@ -501,6 +501,8 @@ export function Reader(p: {
   );
 }
 
+const isDraft = (t: MessageSummary) => t.flags.draft || t.folderSpecialUse === 'drafts';
+
 const czCount = (n: number, one: string, few: string, many: string) => (n === 1 ? one : n >= 2 && n <= 4 ? few : many);
 
 /**
@@ -509,12 +511,20 @@ const czCount = (n: number, one: string, few: string, many: string) => (n === 1 
  * marked. Long threads show the first and the last three, the middle folded.
  */
 function Thread({ thread: all, currentId, guard, darkMail, onOpen }: { thread: MessageSummary[]; currentId: number; guard: Guard; darkMail: boolean; onOpen: (id: number) => void }) {
-  // The same message in more folders or accounts (a copy in Archive, two accounts on one mailbox)
-  // is shown once: the shown message's copy, else the first one.
+  // Deleted mail (Trash, Spam, including deleted drafts) is left out, unless it is the message being
+  // shown; drafts still in Drafts stay, marked "Koncept". The same message in more folders or accounts (a copy in
+  // Archive, two accounts on one mailbox) is shown once: the shown message's copy, else the first one.
   const thread = useMemo(() => {
     const cur = all.find((t) => t.id === currentId);
     const seen = new Set<string>(cur?.messageId ? [cur.messageId] : []);
-    return all.filter((t) => t.id === currentId || !t.messageId || (!seen.has(t.messageId) && !!seen.add(t.messageId)));
+    return all.filter((t) => {
+      if (t.id === currentId) return true;
+      if (t.folderSpecialUse === 'trash' || t.folderSpecialUse === 'junk') return false;
+      if (!t.messageId) return true;
+      if (seen.has(t.messageId)) return false;
+      seen.add(t.messageId);
+      return true;
+    });
   }, [all, currentId]);
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [showAll, setShowAll] = useState(thread.length <= 6);
@@ -600,10 +610,13 @@ function ThreadCard({ t, open, onToggle, guard, darkMail, onOpen }: { t: Message
   }, [open, t.id, msg]);
   const to = [...t.to, ...t.cc].map((a) => a.name || a.address).join(', ');
   return (
-    <div className={`thread-card ${open ? 'open' : ''} ${t.flags.seen ? '' : 'unread'}`}>
+    <div className={`thread-card ${open ? 'open' : ''} ${isDraft(t) ? 'draft' : t.flags.seen ? '' : 'unread'}`}>
       <button className="thread-row" onClick={onToggle} title={open ? 'Sbalit' : 'Rozbalit'}>
         <Avatar address={t.from?.address} name={who(t.from)} />
-        <span className="thread-from">{who(t.from)}</span>
+        <span className="thread-from">
+          {isDraft(t) && <span className="draft-badge">Koncept</span>}
+          {who(t.from)}
+        </span>
         <span className="muted thread-snippet">{open ? `komu: ${to}` : t.snippet}</span>
         <span className="muted">{fmtDate(t.date, open)}</span>
       </button>
@@ -620,8 +633,8 @@ function ThreadCard({ t, open, onToggle, guard, darkMail, onOpen }: { t: Message
                 <TextBody text={msg.text} />
               )}
               <div className="thread-actions">
-                <button onClick={() => onOpen(t.id)} title="Zobrazit jako hlavní zprávu (odpovědět, přesunout…)">
-                  Otevřít zprávu
+                <button onClick={() => onOpen(t.id)} title={isDraft(t) ? 'Otevřít koncept (upravit a odeslat)' : 'Zobrazit jako hlavní zprávu (odpovědět, přesunout…)'}>
+                  {isDraft(t) ? 'Otevřít koncept' : 'Otevřít zprávu'}
                 </button>
               </div>
             </>
