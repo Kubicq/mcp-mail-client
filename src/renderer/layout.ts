@@ -10,12 +10,14 @@ export interface Layout {
   /** List height in the rows layout. */
   listHeight: number;
   chatWidth: number;
+  /** Message list rows: full (avatar, subject, snippet, tags) or compact (one or two lines). */
+  density: 'comfortable' | 'compact';
 }
 
-export const DEFAULT_LAYOUT: Layout = { orientation: 'columns', sidebarWidth: 232, listWidth: 380, listHeight: 320, chatWidth: 380 };
+export const DEFAULT_LAYOUT: Layout = { orientation: 'columns', sidebarWidth: 232, listWidth: 380, listHeight: 320, chatWidth: 380, density: 'comfortable' };
 
 /** Allowed range of each size (px). */
-export const LIMITS: Record<Exclude<keyof Layout, 'orientation'>, [number, number]> = {
+export const LIMITS: Record<Exclude<keyof Layout, 'orientation' | 'density'>, [number, number]> = {
   sidebarWidth: [170, 420],
   listWidth: [260, 900],
   listHeight: [140, 900],

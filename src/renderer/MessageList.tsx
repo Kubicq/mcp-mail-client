@@ -40,6 +40,22 @@ function LayoutToggle() {
   );
 }
 
+/** Switch the list between full rows and compact ones. */
+function DensityToggle() {
+  const compact = useLayout().density === 'compact';
+  return (
+    <button
+      className={`chip density-toggle ${compact ? 'on' : ''}`}
+      onClick={() => setLayout({ density: compact ? 'comfortable' : 'compact' })}
+      title={compact ? 'Kompaktní seznam (zapnuto, kliknutím vypnete)' : 'Kompaktní seznam: zpráva na jednom až dvou řádcích'}
+      aria-label="Kompaktní seznam"
+      aria-pressed={compact}
+    >
+      ☰
+    </button>
+  );
+}
+
 /** Bar on top of the Trash: automatic emptying (per account) and "Vysypat koš". */
 function TrashBar({ account, count, guard, onChanged }: { account?: AccountView; count: number; guard: <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>; onChanged: () => void }) {
   if (!account) return null;
@@ -130,6 +146,7 @@ export function MessageList(p: {
   const hues = accountHues(p.accounts);
   const accName = (id: string) => p.accounts.find((a) => a.id === id)?.name ?? id;
   const multi = p.accounts.length > 1 && !p.mailbox.accountId;
+  const compact = useLayout().density === 'compact';
   const folderName = (m: MessageSummary) => FOLDER_LABEL[m.folderSpecialUse ?? ''] ?? m.folder;
 
   const click = (e: React.MouseEvent, id: number) => {
@@ -165,6 +182,7 @@ export function MessageList(p: {
         </div>
         <div className="chips">
           <LayoutToggle />
+          <DensityToggle />
           {chip('unread', 'Nepřečtené', 'Zobrazit jen nepřečtené zprávy')}
           {chip('flagged', '★', 'Zobrazit jen zprávy s hvězdičkou')}
           {chip('attachments', <PaperclipIcon />, 'Zobrazit jen zprávy s přílohou')}
@@ -236,7 +254,7 @@ export function MessageList(p: {
           return (
             <div
               key={m.id}
-              className={`row ${hues.has(m.accountId) ? 'acc-tint' : ''} ${m.flags.seen ? '' : 'unread'} ${p.activeId === m.id ? 'active' : ''} ${p.selected.includes(m.id) ? 'selected' : ''}`}
+              className={`row ${compact ? 'compact' : ''} ${hues.has(m.accountId) ? 'acc-tint' : ''} ${m.flags.seen ? '' : 'unread'} ${p.activeId === m.id ? 'active' : ''} ${p.selected.includes(m.id) ? 'selected' : ''}`}
               style={accountTint(hues, m.accountId)}
               onClick={(e) => click(e, m.id)}
               onContextMenu={(e) => p.onContextMenu(e, m)}
@@ -244,33 +262,56 @@ export function MessageList(p: {
               tabIndex={-1}
             >
               <Avatar address={m.from?.address} name={name} />
-              <div className="row-main">
-                <div className="row-top">
+              {compact ? (
+                <div className="row-c" title={multi ? accName(m.accountId) : p.mailbox.tag ? folderName(m) : undefined}>
                   <span className="row-from">{shown}</span>
+                  <span className="row-subject">
+                    {m.flags.flagged && <span className="star">★</span>}
+                    {m.flags.answered && <span className="muted" title="Odpovězeno">↩ </span>}
+                    {m.subject || '(bez předmětu)'}
+                    {m.snippet && <span className="row-snip"> – {m.snippet}</span>}
+                  </span>
+                  <span className="row-marks">
+                    {tags.map((k) => (
+                      <span key={k} className="tag-dot" style={tagStyle(k)} title={k} />
+                    ))}
+                    {m.hasAttachments && (
+                      <span className="muted" title="Zpráva má přílohu">
+                        <PaperclipIcon />
+                      </span>
+                    )}
+                  </span>
                   <span className="row-date">{fmtDate(m.date)}</span>
                 </div>
-                <div className="row-subject">
-                  {m.flags.flagged && <span className="star">★</span>}
-                  {m.flags.answered && <span className="muted" title="Odpovězeno">↩ </span>}
-                  {m.subject || '(bez předmětu)'}
-                  {m.hasAttachments && (
-                    <span className="muted" title="Zpráva má přílohu">
-                      {' '}
-                      <PaperclipIcon />
-                    </span>
+              ) : (
+                <div className="row-main">
+                  <div className="row-top">
+                    <span className="row-from">{shown}</span>
+                    <span className="row-date">{fmtDate(m.date)}</span>
+                  </div>
+                  <div className="row-subject">
+                    {m.flags.flagged && <span className="star">★</span>}
+                    {m.flags.answered && <span className="muted" title="Odpovězeno">↩ </span>}
+                    {m.subject || '(bez předmětu)'}
+                    {m.hasAttachments && (
+                      <span className="muted" title="Zpráva má přílohu">
+                        {' '}
+                        <PaperclipIcon />
+                      </span>
+                    )}
+                  </div>
+                  <div className="row-snippet">{m.snippet}</div>
+                  {(multi || p.mailbox.tag || tags.length > 0) && (
+                    <div className="row-tags">
+                      {multi && <span className="tag acc">{accName(m.accountId)}</span>}
+                      {p.mailbox.tag && <span className="tag">{folderName(m)}</span>}
+                      {tags.map((k) => (
+                        <Tag key={k} name={k} onOpen={k === p.mailbox.tag ? undefined : p.onTag} />
+                      ))}
+                    </div>
                   )}
                 </div>
-                <div className="row-snippet">{m.snippet}</div>
-                {(multi || p.mailbox.tag || tags.length > 0) && (
-                  <div className="row-tags">
-                    {multi && <span className="tag acc">{accName(m.accountId)}</span>}
-                    {p.mailbox.tag && <span className="tag">{folderName(m)}</span>}
-                    {tags.map((k) => (
-                      <Tag key={k} name={k} onOpen={k === p.mailbox.tag ? undefined : p.onTag} />
-                    ))}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           );
         })}

@@ -1854,3 +1854,64 @@ button.thread-row:hover {
 .mail-frame.compact {
   height: 360px;
 }
+
+/* compact message list: two lines when narrow, one line when the list is wide */
+.rows {
+  container-type: inline-size;
+}
+.row.compact {
+  padding: 4px 10px;
+  gap: 8px;
+  align-items: center;
+}
+.row.compact .avatar {
+  width: 22px;
+  height: 22px;
+  font-size: 9px;
+}
+.row-c {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'from date' 'subj marks';
+  column-gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.row-c .row-from {
+  grid-area: from;
+}
+.row-c .row-subject {
+  grid-area: subj;
+}
+.row-c .row-marks {
+  grid-area: marks;
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.row-c .row-date {
+  grid-area: date;
+  text-align: right;
+}
+.row-c .tag-dot {
+  width: 8px;
+  height: 8px;
+}
+.row-snip {
+  display: none;
+  color: var(--muted);
+  font-weight: 400;
+}
+@container (min-width: 640px) {
+  .row-c {
+    grid-template-columns: minmax(0, 190px) minmax(0, 1fr) auto auto;
+    grid-template-areas: 'from subj marks date';
+  }
+  .row-snip {
+    display: inline;
+  }
+}
