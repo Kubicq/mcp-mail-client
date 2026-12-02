@@ -447,14 +447,18 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     for (const id of wanted) {
       const a = byCid.get(id)!;
       try {
-        const file = await this.getAttachment(a.id);
+        // The account's IMAP connection may be busy (a long sync): give up rather than wait forever.
+        const file = await Promise.race([
+          this.getAttachment(a.id),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 30_000).unref?.()),
+        ]);
         urls.set(id, `data:${a.contentType.toLowerCase()};base64,${file.content.toString('base64')}`);
       } catch (e) {
         this.log(`inline image ${a.filename} failed`, (e as Error).message);
       }
     }
     const html = m.html.replace(/cid:([^"'\s)>]+)/gi, (all, raw: string) => urls.get(decodeURIComponent(raw).replace(/^<|>$/g, '').toLowerCase()) ?? all);
-    this.inlineCache.set(m.id, html);
+    if (urls.size === wanted.size) this.inlineCache.set(m.id, html);
     if (this.inlineCache.size > 20) this.inlineCache.delete(this.inlineCache.keys().next().value!);
     return html;
   }

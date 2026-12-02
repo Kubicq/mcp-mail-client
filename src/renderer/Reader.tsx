@@ -22,6 +22,9 @@ interface Actions {
   editDraft: () => unknown;
 }
 
+/** Transparent 1×1 picture standing in for an embedded one until it arrives. */
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+
 /**
  * Remote images: blocked by default. "Zobrazit" shows them now; "Vždy u této zprávy" and "Vždy od
  * odesílatele" remember it (also on the user's other computers). A remembered permission can be
@@ -275,7 +278,16 @@ export function Reader(p: {
       .message(p.messageId)
       .then(async (msg) => {
         if (!alive) return;
-        setM(msg);
+        const inline = !!msg.html && /\bcid:/i.test(msg.html);
+        // Pictures embedded in the message come from the server: show the message now (empty
+        // placeholders), fill them in when they arrive.
+        setM(inline ? { ...msg, html: msg.html!.replace(/(["'(])cid:[^"'\s)>]+/gi, '$1' + BLANK) } : msg);
+        if (inline) {
+          void api
+            .messageInlineHtml(msg.id)
+            .then((html) => alive && setM((cur) => (cur && cur.id === msg.id ? { ...cur, html } : cur)))
+            .catch(() => undefined);
+        }
         setAllowRemote(msg.remoteImages.message || msg.remoteImages.sender);
         setThread(await api.thread(msg.id));
         if (!msg.flags.seen) void api.setFlags([msg.id], { seen: true });

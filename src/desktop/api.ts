@@ -79,10 +79,9 @@ export function createApi(
     search: (q: SearchQuery) => core.search(q),
     tags: () => core.listTags(),
     overview: () => core.ai.overview(),
-    message: async (id: number) => {
-      const m = await core.getMessage(id);
-      return { ...m, html: await core.htmlWithInlineImages(m), annotations: user.annotationsFor(id), remoteImages: core.remoteImagesFor(id) };
-    },
+    message: async (id: number) => ({ ...(await core.getMessage(id)), annotations: user.annotationsFor(id), remoteImages: core.remoteImagesFor(id) }),
+    /** The HTML with pictures embedded in the message (cid:) filled in; loaded after the message is shown. */
+    messageInlineHtml: async (id: number) => core.htmlWithInlineImages(await core.getMessage(id)),
     // remote images: allowed for one message or for a sender (remembered, shared with other computers)
     setRemoteImages: (id: number, scope: 'message' | 'sender', allowed: boolean) => core.setRemoteImages(id, scope, allowed),
     // pictures of senders instead of initials
