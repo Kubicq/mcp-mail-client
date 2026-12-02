@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { SenderAvatar } from './Avatar.js';
+import { darkenHtml } from './darkmail.js';
+import { useIsDark } from './theme.js';
 import { PaperclipIcon } from './icons.js';
 import { domainOf, type QuickRuleRequest } from './QuickRule.js';
 import { folderLabels, accountTint, accountHues } from './util.js';
@@ -96,21 +98,33 @@ function RemoteImagesNote(p: { m: MessageView; shown: boolean; onShow: (on: bool
  * Email HTML in a sandboxed iframe: no scripts, no same-origin, remote content blocked by CSP until the
  * user allows it, links open in the system browser (window open handler in main).
  */
-export function HtmlBody({ html, allowRemote }: { html: string; allowRemote: boolean }) {
-  const dark = window.matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset['theme'] !== 'light';
+export function HtmlBody({ html, allowRemote, darkMail }: { html: string; allowRemote: boolean; darkMail?: boolean }) {
+  const appDark = useIsDark();
+  /** The e-mail itself redrawn in dark colors (see darkmail.ts); otherwise only dimmed a little. */
+  const dark = appDark && !!darkMail;
   const srcdoc = useMemo(() => {
     const csp = `default-src 'none'; style-src 'unsafe-inline'${allowRemote ? ' https: http:' : ''}; img-src data:${allowRemote ? ' https: http:' : ''}; font-src data:${allowRemote ? ' https:' : ''}`;
+    const base = dark ? 'color:#dfe2e7;background:#1d2026;color-scheme:dark' : 'color:#1d2027;background:#fff';
+    const extra = dark ? 'a{color:#8ab4ff}blockquote{border-left-color:#3a404b!important}hr{border-color:#3a404b}' : '';
+    let body = html;
+    if (dark) {
+      try {
+        body = darkenHtml(html);
+      } catch {
+        /* keep the original */
+      }
+    }
     return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank">
-<style>html,body{margin:0;padding:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1d2027;background:#fff;overflow-wrap:anywhere}
-body{padding:4px 2px}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}blockquote{margin:0 0 0 .5em;padding-left:.8em;border-left:3px solid #ccd}</style>
-</head><body>${html}</body></html>`;
-  }, [html, allowRemote]);
+<style>html,body{margin:0;padding:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;${base};overflow-wrap:anywhere}
+body{padding:4px 2px}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}blockquote{margin:0 0 0 .5em;padding-left:.8em;border-left:3px solid #ccd}${extra}</style>
+</head><body>${body}</body></html>`;
+  }, [html, allowRemote, dark]);
 
   // Sandboxed without allow-same-origin, so its content height cannot be read: the frame gets a fixed
   // viewport-based height (CSS .mail-frame) and scrolls on its own.
   return (
     <iframe
-      className={`mail-frame ${dark ? 'dim' : ''}`}
+      className={`mail-frame ${dark ? 'dark' : appDark ? 'dim' : ''}`}
       sandbox="allow-popups allow-popups-to-escape-sandbox"
       referrerPolicy="no-referrer"
       srcDoc={srcdoc}
@@ -243,6 +257,12 @@ export function Reader(p: {
   const [thread, setThread] = useState<MessageSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [allowRemote, setAllowRemote] = useState(false);
+  const appDark = useIsDark();
+  const [darkMail, setDarkMailState] = useState(() => localStorage.getItem('darkMail') !== 'off');
+  const setDarkMail = (on: boolean) => {
+    localStorage.setItem('darkMail', on ? 'on' : 'off');
+    setDarkMailState(on);
+  };
   /** null = follow the account's message format setting */
   const [showHtml, setShowHtml] = useState<boolean | null>(null);
   const [rev, setRev] = useState(0);
@@ -415,10 +435,19 @@ export function Reader(p: {
             <button className={`chip ${!htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(false)}>
               Text
             </button>
+            {htmlOn && appDark && (
+              <button
+                className={`chip ${darkMail ? 'on' : ''}`}
+                onClick={() => setDarkMail(!darkMail)}
+                title={darkMail ? 'Zobrazit e-mail v původních barvách' : 'Převést barvy e-mailu do tmavého vzhledu'}
+              >
+                {darkMail ? '☾ Tmavě' : '☀ Původní barvy'}
+              </button>
+            )}
             {htmlOn && hasRemote && <RemoteImagesNote m={m} shown={allowRemote} onShow={setAllowRemote} onChanged={(r) => setM({ ...m, remoteImages: r })} guard={p.guard} />}
           </div>
         )}
-        <div className="body">{m.html && htmlOn ? <HtmlBody html={m.html} allowRemote={allowRemote} /> : <TextBody text={m.text} />}</div>
+        <div className="body">{m.html && htmlOn ? <HtmlBody html={m.html} allowRemote={allowRemote} darkMail={darkMail} /> : <TextBody text={m.text} />}</div>
       </div>
     </section>
   );

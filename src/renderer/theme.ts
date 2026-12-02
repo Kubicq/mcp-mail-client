@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { api } from './api.js';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -22,6 +23,13 @@ export function setTheme(t: ThemeMode): void {
   else document.documentElement.dataset['theme'] = t;
   void api.setNativeTheme(t).catch(() => undefined);
   listeners.forEach((l) => l());
+}
+
+/** Whether the app is dark now; follows theme switches and the system setting. */
+export function useIsDark(): boolean {
+  const [dark, setDark] = useState(isDark());
+  useEffect(() => onThemeChange(() => setDark(isDark())), []);
+  return dark;
 }
 
 export function onThemeChange(cb: () => void): () => void {

@@ -1695,3 +1695,7 @@ button.avatar.pic {
 button.avatar:hover {
   box-shadow: 0 0 0 2px var(--accent-soft), 0 0 0 3px var(--accent);
 }
+
+.mail-frame.dark {
+  background: #1d2026;
+}
