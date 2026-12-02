@@ -537,15 +537,36 @@ function Thread({ thread: all, currentId, guard, darkMail, onOpen }: { thread: M
       else n.add(id);
       return n;
     });
+  const [expanded, setExpanded] = useState(false);
   if (thread.length < 2) return null;
+  const count = `${thread.length} ${czCount(thread.length, 'zpráva', 'zprávy', 'zpráv')}`;
+  if (!expanded) {
+    // Closed at first: one line saying there is a conversation, who is in it and how recent.
+    const people = [...new Set(thread.map((t) => who(t.from)).filter(Boolean))];
+    const pos = thread.findIndex((t) => t.id === currentId) + 1;
+    const last = thread[thread.length - 1]!;
+    return (
+      <button className="thread-summary" onClick={() => setExpanded(true)} title="Zobrazit celé vlákno">
+        <span className="thread-caret">▸</span>
+        <strong>Vlákno · {count}</strong>
+        <span className="muted ellipsis">
+          {people.slice(0, 3).join(', ')}
+          {people.length > 3 ? ` a ${people.length - 3} další` : ''}
+        </span>
+        <span className="muted thread-summary-end">
+          {pos === thread.length ? 'tato je poslední' : `tato je ${pos}. · poslední ${fmtDate(last.date)}`}
+        </span>
+      </button>
+    );
+  }
   const shown = showAll ? thread : [thread[0]!, ...thread.slice(-3)];
   const hidden = thread.length - shown.length;
   return (
     <section className="thread-view">
       <div className="thread-head">
-        <span className="muted">
-          Vlákno · {thread.length} {czCount(thread.length, 'zpráva', 'zprávy', 'zpráv')}
-        </span>
+        <button className="link thread-collapse" onClick={() => setExpanded(false)} title="Skrýt vlákno">
+          <span className="thread-caret">▾</span> Vlákno · {count}
+        </button>
         <button
           className="link"
           onClick={() => {

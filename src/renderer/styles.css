@@ -1932,3 +1932,35 @@ button.thread-row:hover {
 :root[data-theme='dark'] .draft-badge {
   color: #fbbf24;
 }
+.thread-summary {
+  width: 100%;
+  margin: 6px 0 14px;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.thread-summary:hover {
+  border-color: var(--accent);
+}
+.thread-summary .ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-caret {
+  color: var(--muted);
+  font-size: 11px;
+}
+.thread-collapse {
+  color: var(--muted);
+}
