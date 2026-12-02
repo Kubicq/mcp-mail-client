@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, onChange, onOpenMessage, type AccountView, type FolderView, type MessageSummary, type SendInput } from './api.js';
+import { api, onChange, onOpenMessage, onOpenView, type AccountView, type FolderView, type MessageSummary, type SendInput } from './api.js';
 import { Sidebar, type Mailbox, type TagInfo } from './Sidebar.js';
 import { MessageList, type Filters } from './MessageList.js';
 import { Reader } from './Reader.js';
@@ -137,6 +137,7 @@ export function App() {
     setActiveId(id);
   }, []);
   useEffect(() => onOpenMessage(openMessage), [openMessage]);
+  useEffect(() => onOpenView((kind) => setView({ kind })), []);
   const dueNotes = useDueNotes();
   const closeTag = () => openMailbox(lastFolder.current);
   const filtersOn = !!(filters.text || filters.unread || filters.flagged || filters.attachments);

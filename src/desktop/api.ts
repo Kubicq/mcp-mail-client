@@ -79,7 +79,9 @@ export function createApi(
     search: (q: SearchQuery) => core.search(q),
     tags: () => core.listTags(),
     overview: () => core.ai.overview(),
-    message: async (id: number) => ({ ...(await core.getMessage(id)), annotations: user.annotationsFor(id) }),
+    message: async (id: number) => ({ ...(await core.getMessage(id)), annotations: user.annotationsFor(id), remoteImages: core.remoteImagesFor(id) }),
+    // remote images: allowed for one message or for a sender (remembered, shared with other computers)
+    setRemoteImages: (id: number, scope: 'message' | 'sender', allowed: boolean) => core.setRemoteImages(id, scope, allowed),
     thread: (id: number) => core.store.search({ threadId: core.store.getSummary(id)?.threadId ?? '-', order: 'oldest', limit: 200 }).messages,
     contacts: (query: string) => core.ai.contacts({ query, limit: 8 }),
 

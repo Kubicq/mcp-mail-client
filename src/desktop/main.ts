@@ -20,6 +20,10 @@ app.setPath('userData', defaultDataDir());
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
+// Windows routes a click on a notification to the app by this id; it must match the id of the Start
+// menu shortcut the installer creates (electron-builder uses appId), or the click goes nowhere.
+if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'app.mcpmailclient.desktop' : process.execPath);
+
 let win: BrowserWindow | null = null;
 let core: EmailCore;
 let sync: SyncService | undefined;
@@ -56,22 +60,53 @@ function createWindow() {
   win.on('closed', () => (win = null));
 }
 
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+/**
+ * Notifications still on screen or in the Windows notification center. Electron delivers a click only
+ * while the Notification object is alive, so each is kept here (the newest ones) instead of being
+ * left to the garbage collector.
+ */
+const live: Notification[] = [];
+
+/** Show a Windows notification; a click brings the app to the front and opens the message or page. */
+function popup(title: string, body: string, open: { messageId?: number; view?: 'approvals' | 'notes' }) {
+  const n = new Notification({ title, body });
+  live.push(n);
+  if (live.length > 100) live.shift();
+  n.on('click', () => {
+    live.splice(live.indexOf(n) >>> 0, 1);
+    showWindow();
+    if (!win) return;
+    if (open.messageId) win.webContents.send('app:open-message', open.messageId);
+    else if (open.view) win.webContents.send('app:open-view', open.view);
+  });
+  n.show();
+}
+
 /** Desktop notifications for new inbox mail (batched) and for sends waiting for approval. */
 function notifier() {
-  let pending: string[] = [];
+  let pending: { id: number; subject: string }[] = [];
   let timer: NodeJS.Timeout | null = null;
   return (c: Change) => {
     if (c.kind === 'message.sent' && c.data['pendingApproval']) {
-      new Notification({ title: 'AI chce odeslat e-mail', body: `${c.data['subject'] ?? ''} – čeká na schválení` }).show();
+      popup('AI chce odeslat e-mail', `${c.data['subject'] ?? ''} – čeká na schválení`, { view: 'approvals' });
       return;
     }
     if (c.kind !== 'message.added' || c.data['folder'] !== 'INBOX') return;
-    pending.push(String(c.data['subject'] ?? ''));
+    pending.push({ id: Number(c.entityId), subject: String(c.data['subject'] ?? '') });
     if (timer) return;
     timer = setTimeout(() => {
       const n = pending.length;
       if (!win?.isFocused()) {
-        new Notification({ title: n === 1 ? 'Nový e-mail' : `${n} nových e-mailů`, body: pending.slice(0, 3).join('\n') }).show();
+        // A click opens the newest of them.
+        const newest = pending[pending.length - 1]!;
+        popup(n === 1 ? 'Nový e-mail' : `${n} nových e-mailů`, pending.slice(-3).reverse().map((p) => p.subject).join('\n'), { messageId: newest.id || undefined });
       }
       pending = [];
       timer = null;
@@ -89,18 +124,11 @@ function startReminders(c: EmailCore): NodeJS.Timeout {
       for (const a of c.ai.dueReminders()) {
         c.ai.markReminded(a.accountId, a.scope, a.key);
         const m = c.noteMessage(a);
-        const n = new Notification({
-          title: `Připomínka: ${m?.subject || a.summary || 'poznámka'}`,
-          body: [a.todo && !a.todoDoneAt ? `☐ ${a.todo}` : '', a.summary ?? '', m?.from ? `Od ${m.from.name || m.from.address}` : ''].filter(Boolean).join('\n'),
-        });
-        n.on('click', () => {
-          if (!win) return;
-          if (win.isMinimized()) win.restore();
-          win.show();
-          win.focus();
-          if (m) win.webContents.send('app:open-message', m.id);
-        });
-        n.show();
+        popup(
+          `Připomínka: ${m?.subject || a.summary || 'poznámka'}`,
+          [a.todo && !a.todoDoneAt ? `☐ ${a.todo}` : '', a.summary ?? '', m?.from ? `Od ${m.from.name || m.from.address}` : ''].filter(Boolean).join('\n'),
+          m ? { messageId: m.id } : { view: 'notes' },
+        );
         c.emit('change', c.store.recordChange('annotation.updated', a.accountId, a.key, { reminded: true }));
       }
     } catch (e) {
@@ -158,12 +186,7 @@ async function start() {
 }
 
 app.whenReady().then(start);
-app.on('second-instance', () => {
-  if (win) {
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  }
-});
+app.on('second-instance', () => showWindow());
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', async (e) => {
   if (!core) return;

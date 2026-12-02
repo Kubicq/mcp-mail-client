@@ -6,6 +6,7 @@ import { sharedPrefs, type EmailCore, type SharedAccountPrefs } from './core.js'
 import type { Guideline, GuidelineInput, Rule, RuleInput } from './playbook.js';
 import type { Row } from './db/database.js';
 import type { AnnotationData } from './ai-store.js';
+import type { RemoteImageEntry } from './remote-images.js';
 
 /**
  * Sharing guidelines, rules and the AI settings of accounts between computers through an ordinary
@@ -81,6 +82,8 @@ interface DeviceFile {
   accounts: { email: string; updatedAt: string; prefs: SharedAccountPrefs }[];
   /** Notes on threads and messages (summary, priority, todo, reminder). */
   notes?: SharedNote[];
+  /** Senders and messages allowed to load remote images. */
+  remoteImages?: RemoteImageEntry[];
 }
 
 export interface SyncDevice {
@@ -125,7 +128,7 @@ export class SyncService {
   private onChange = (c: { kind: string; data?: Record<string, unknown> }) => {
     // Local edits of guidelines, rules or account settings: share them soon. Our own imports also
     // land here; the next run then finds nothing new and writes nothing.
-    if (c.kind === 'playbook.updated' || c.kind === 'annotation.updated' || c.kind === 'account.updated' || c.kind === 'account.added' || c.kind === 'account.removed') this.schedule(1500);
+    if (c.kind === 'playbook.updated' || c.kind === 'annotation.updated' || c.kind === 'account.updated' || c.kind === 'account.added' || c.kind === 'account.removed' || (c.kind === 'settings.updated' && !c.data?.['sync'])) this.schedule(1500);
   };
 
   constructor(
@@ -348,6 +351,7 @@ export class SyncService {
         ];
       }),
       accounts: this.core.listAccounts().map((a) => ({ email: a.email.toLowerCase(), updatedAt: this.core.store.prefsUpdatedAt(a.id), prefs: sharedPrefs(a) })),
+      remoteImages: this.core.remoteImages.list(),
     };
   }
 
@@ -457,6 +461,12 @@ export class SyncService {
     pb.pruneTombstones(new Date(Date.now() - TOMBSTONE_DAYS * 86400_000).toISOString());
 
     changed.push(...this.mergeNotes(others, tombs, localTombs));
+
+    const images = this.core.remoteImages.merge(others.flatMap((d) => d.remoteImages ?? []));
+    if (images) {
+      changed.push(`vzdálené obrázky: ${images} ${images === 1 ? 'změna' : 'změn'}`);
+      this.core.emit('change', this.core.store.recordChange('settings.updated', null, 'sync', { sync: true, remoteImages: true }));
+    }
 
     // Shared account settings (AI permissions, signatures, trash), matched by e-mail address.
     const prefs = new Map<string, { updatedAt: string; prefs: SharedAccountPrefs }>();

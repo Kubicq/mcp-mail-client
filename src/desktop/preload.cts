@@ -8,11 +8,17 @@ contextBridge.exposeInMainWorld('emailApp', {
     ipcRenderer.on('core:change', h);
     return () => ipcRenderer.removeListener('core:change', h);
   },
-  /** A reminder notification was clicked: open this message. */
+  /** A notification was clicked: open this message. */
   onOpenMessage: (cb: (messageId: number) => void) => {
     const h = (_e: unknown, id: number) => cb(id);
     ipcRenderer.on('app:open-message', h);
     return () => ipcRenderer.removeListener('app:open-message', h);
+  },
+  /** A notification was clicked: show this page (approvals, notes). */
+  onOpenView: (cb: (view: string) => void) => {
+    const h = (_e: unknown, v: string) => cb(v);
+    ipcRenderer.on('app:open-view', h);
+    return () => ipcRenderer.removeListener('app:open-view', h);
   },
   onChat: (cb: (event: unknown) => void) => {
     const h = (_e: unknown, c: unknown) => cb(c);

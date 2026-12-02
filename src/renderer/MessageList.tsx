@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
-import { TRASH_RETENTION } from './util.js';
+import { TRASH_RETENTION, accountTint, accountHues } from './util.js';
 import { setLayout, useLayout } from './layout.js';
 import { PaperclipIcon } from './icons.js';
 import type { AccountView, FolderView, MessageSummary } from './api.js';
@@ -126,6 +126,7 @@ export function MessageList(p: {
   const title = folder
     ? `${FOLDER_LABEL[folder.specialUse ?? ''] ?? folder.name}`
     : `${FOLDER_LABEL[p.mailbox.folder] ?? p.mailbox.folder}${p.accounts.length > 1 ? ' – všechny účty' : ''}`;
+  const hues = accountHues(p.accounts);
   const accName = (id: string) => p.accounts.find((a) => a.id === id)?.name ?? id;
   const multi = p.accounts.length > 1 && !p.mailbox.accountId;
   const folderName = (m: MessageSummary) => FOLDER_LABEL[m.folderSpecialUse ?? ''] ?? m.folder;
@@ -234,7 +235,8 @@ export function MessageList(p: {
           return (
             <div
               key={m.id}
-              className={`row ${m.flags.seen ? '' : 'unread'} ${p.activeId === m.id ? 'active' : ''} ${p.selected.includes(m.id) ? 'selected' : ''}`}
+              className={`row ${hues.has(m.accountId) ? 'acc-tint' : ''} ${m.flags.seen ? '' : 'unread'} ${p.activeId === m.id ? 'active' : ''} ${p.selected.includes(m.id) ? 'selected' : ''}`}
+              style={accountTint(hues, m.accountId)}
               onClick={(e) => click(e, m.id)}
               onContextMenu={(e) => p.onContextMenu(e, m)}
               role="button"

@@ -1,4 +1,5 @@
 import type { Address } from './api.js';
+import type { CSSProperties } from 'react';
 
 export function fmtDate(iso: string, long = false): string {
   const d = new Date(iso);
@@ -38,6 +39,33 @@ export const joinAddresses = (l: (Address | string)[] | undefined) => (l ?? []).
 export function initials(s: string): string {
   const p = s.replace(/<.*>/, '').trim().split(/\s+/);
   return ((p[0]?.[0] ?? '') + (p[1]?.[0] ?? '')).toUpperCase() || '?';
+}
+
+/** Well separated hues for account tints: blue, green, orange, purple, rose, teal, yellow, indigo. */
+const ACCOUNT_HUES = [212, 150, 30, 280, 345, 185, 52, 245];
+
+/**
+ * A hue per account for the subtle background tint (only when there is more than one account).
+ * Taken from the e-mail address, so every computer gives the same account the same color; two
+ * accounts never share one while there are free hues left.
+ */
+export function accountHues(accounts: { id: string; email: string }[]): Map<string, number> {
+  const out = new Map<string, number>();
+  if (accounts.length < 2) return out;
+  const used = new Set<number>();
+  for (const a of [...accounts].sort((x, y) => x.email.localeCompare(y.email))) {
+    let i = hue(a.email.toLowerCase()) % ACCOUNT_HUES.length;
+    for (let k = 0; k < ACCOUNT_HUES.length && used.has(i); k++) i = (i + 1) % ACCOUNT_HUES.length;
+    used.add(i);
+    out.set(a.id, ACCOUNT_HUES[i]!);
+  }
+  return out;
+}
+
+/** Style that tints an element in the account's color (see .acc-tint in styles.css). */
+export function accountTint(hues: Map<string, number>, accountId: string | undefined): CSSProperties | undefined {
+  const h = accountId ? hues.get(accountId) : undefined;
+  return h === undefined ? undefined : ({ '--acc-h': h } as CSSProperties);
 }
 
 /** Stable pastel color per sender. */

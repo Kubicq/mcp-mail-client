@@ -12,6 +12,7 @@ declare global {
       onChange(cb: (c: Change) => void): () => void;
       onChat(cb: (e: ChatEvent) => void): () => void;
       onOpenMessage(cb: (messageId: number) => void): () => void;
+      onOpenView(cb: (view: 'approvals' | 'notes') => void): () => void;
     };
   }
 }
@@ -30,6 +31,7 @@ export const api = new Proxy({} as Api, {
 export const onChange = (cb: (c: Change) => void) => window.emailApp.onChange(cb);
 export const onChat = (cb: (e: ChatEvent) => void) => window.emailApp.onChat(cb);
 export const onOpenMessage = (cb: (messageId: number) => void) => window.emailApp.onOpenMessage(cb);
+export const onOpenView = (cb: (view: 'approvals' | 'notes') => void) => window.emailApp.onOpenView(cb);
 
 export type AccountView = Awaited<ReturnType<Api['listAccounts']>>[number];
 export type MessageView = Awaited<ReturnType<Api['message']>>;

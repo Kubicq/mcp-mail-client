@@ -1571,3 +1571,103 @@ select.inline {
 button.link.danger-link {
   color: var(--danger);
 }
+
+/* ------------------------------------------------- account tint & panels */
+/* Each account gets its own hue (--acc-h, see accountHues); the tint stays barely visible. */
+.acc-tint {
+  --acc-bg: hsl(var(--acc-h) 70% 50% / 0.055);
+  --acc-line: hsl(var(--acc-h) 60% 52% / 0.75);
+}
+:root[data-theme='dark'] .acc-tint {
+  --acc-bg: hsl(var(--acc-h) 60% 60% / 0.07);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .acc-tint {
+    --acc-bg: hsl(var(--acc-h) 60% 60% / 0.07);
+  }
+}
+.sidebar section.acc-section {
+  background: var(--acc-bg);
+  border-left: 3px solid var(--acc-line);
+  border-radius: 6px;
+  padding: 2px 0 4px;
+}
+.row.acc-tint {
+  background: var(--acc-bg);
+  box-shadow: inset 3px 0 var(--acc-line);
+}
+.row.acc-tint:hover {
+  background: linear-gradient(var(--acc-bg), var(--acc-bg)), var(--panel-2);
+}
+.row.acc-tint.active {
+  background: var(--row-active);
+}
+.row.acc-tint.selected {
+  background: var(--row-selected);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.row.acc-tint .tag.acc {
+  background: hsl(var(--acc-h) 70% 50% / 0.14);
+  color: hsl(var(--acc-h) 55% 40%);
+}
+:root[data-theme='dark'] .row.acc-tint .tag.acc {
+  color: hsl(var(--acc-h) 70% 72%);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .row.acc-tint .tag.acc {
+    color: hsl(var(--acc-h) 70% 72%);
+  }
+}
+.reader.acc-tint .toolbar {
+  background: var(--acc-bg);
+  box-shadow: inset 0 3px var(--acc-line);
+}
+
+/* Panels as separate cards on the window background. */
+.main {
+  padding: 8px 8px 8px 0;
+}
+.main > .page {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.mail-area > .list,
+.mail-area > .reader,
+.chat {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.05);
+}
+.mail-area.rows > .list {
+  border-bottom: 1px solid var(--border);
+}
+.chat {
+  margin: 8px 8px 8px 0;
+}
+.mail-area > .splitter-x {
+  width: 8px;
+  margin: 0;
+  padding: 0 2px;
+  background-clip: content-box;
+}
+.mail-area > .splitter-y {
+  height: 8px;
+  margin: 0;
+  padding: 2px 0;
+  background-clip: content-box;
+}
+.app > .splitter-x {
+  width: 8px;
+  margin: 0;
+  padding: 0 2px;
+  background-clip: content-box;
+}
+.main:has(+ .splitter-x + .chat:not([hidden])) {
+  padding-right: 0;
+}
+
+.remote-note .link {
+  margin-left: 8px;
+}

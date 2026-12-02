@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { EmailCore, DEFAULT_SETTINGS, DEFAULT_AI_POLICY } from '../core/core.js';
 import { MemorySecretStore } from '../core/secrets.js';
 import { SyncService, SYNC_DIR } from '../core/sync.js';
+import { RemoteImageStore } from '../core/remote-images.js';
 import type { Account } from '../core/types.js';
 
 let root: string;
@@ -199,4 +200,31 @@ test('reminders: due once per computer; a new time or a new todo starts over', a
   ai.setAnnotation(acc, 'thread', 't1', { todo: 'Zavolat znovu' }, 'desktop');
   assert.equal(ai.getAnnotation(acc, 'thread', 't1')!.todoDoneAt, null, 'a new todo is open again');
   assert.deepEqual(a.core.notesOverview('todo').counts, { all: 2, todo: 2, reminders: 2, due: 1, important: 0 });
+});
+
+test('remote images: allowed per message or sender, shared, and a withdrawal travels too', async () => {
+  const a = await computer('a', ['x@firma.cz']);
+  const b = await computer('b', ['x@firma.cz']);
+  const news = { id: 1, messageId: '<bf@alza.cz>', from: { address: 'News@Alza.cz' } };
+  const other = { id: 2, messageId: '<x@alza.cz>', from: { address: 'news@alza.cz' } };
+  assert.deepEqual(a.core.remoteImages.permission(news), { message: false, sender: false });
+  a.core.remoteImages.set(RemoteImageStore.messageKey(news), true);
+  a.core.remoteImages.set(RemoteImageStore.messageKey({ id: 7, messageId: null }), true);
+  assert.deepEqual(a.core.remoteImages.permission(news), { message: true, sender: false });
+  assert.deepEqual(a.core.remoteImages.permission(other), { message: false, sender: false });
+  a.core.remoteImages.set(RemoteImageStore.senderKey('news@alza.cz'), true);
+  assert.equal(a.core.remoteImages.permission(other).sender, true, 'sender match ignores case');
+
+  await a.sync.syncNow();
+  assert.deepEqual((await b.sync.syncNow()).changed, ['vzdálené obrázky: 2 změn']);
+  // ids differ on the other computer; Message-ID and address do not
+  assert.deepEqual(b.core.remoteImages.permission({ ...news, id: 99 }), { message: true, sender: true });
+  assert.equal(b.core.remoteImages.list().some((e) => e.key.startsWith('local:')), false, 'local-only entries stay home');
+
+  await tick();
+  b.core.remoteImages.set(RemoteImageStore.senderKey('news@alza.cz'), false);
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.equal(a.core.remoteImages.permission(other).sender, false, 'withdrawn on A too');
+  assert.deepEqual((await b.sync.syncNow()).changed, [], 'nothing bounces');
 });

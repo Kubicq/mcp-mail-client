@@ -1,6 +1,6 @@
 import type { AccountView, FolderView } from './api.js';
 import type { View } from './App.js';
-import { FOLDER_ICON, FOLDER_LABEL } from './util.js';
+import { FOLDER_ICON, FOLDER_LABEL, accountTint, accountHues } from './util.js';
 import { useEffect, useState } from 'react';
 import { isDark, onThemeChange, setTheme } from './theme.js';
 import { tagStyle } from './Tag.js';
@@ -95,6 +95,7 @@ export function Sidebar(p: {
   onAbout: () => void;
 }) {
   const isMail = p.view.kind === 'mail' && !p.mailbox.tag;
+  const hues = accountHues(p.accounts);
   const [collapsed, toggle] = useCollapsed();
   const unifiedUnread = (use: string) =>
     Object.values(p.folders)
@@ -143,13 +144,14 @@ export function Sidebar(p: {
         )}
 
         {p.accounts.map((a) => {
+          const tint = accountTint(hues, a.id);
           const fs = p.folders[a.id] ?? [];
           const special = ORDER.map((u) => fs.find((f) => f.specialUse === u)).filter((f): f is FolderView => !!f);
           // Everything not shown as a special folder above, including a second candidate for the same role.
           const other = fs.filter((f) => !special.includes(f));
           const folded = collapsed.has(a.id);
           return (
-            <section key={a.id}>
+            <section key={a.id} className={tint ? 'acc-section acc-tint' : undefined} style={tint}>
               <SectionHead
                 id={a.id}
                 collapsed={folded}

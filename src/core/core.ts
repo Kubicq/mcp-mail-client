@@ -9,6 +9,7 @@ import { Agent } from './agent.js';
 import { PlaybookStore, ruleMatches, type MatchableMessage, type Rule, type RuleInput } from './playbook.js';
 import { stripQuoted } from './extract.js';
 import { HabitStore, actionFor, type RecordedAction } from './habits.js';
+import { RemoteImageStore, type RemoteImagePermission } from './remote-images.js';
 import { discoverAccount, type DiscoverDeps, type DiscoveredConfig } from './discover.js';
 import { AccountSession, imapFlagNames } from './imap/session.js';
 import { FileSecretStore, secretKey, type SecretStore } from './secrets.js';
@@ -101,6 +102,8 @@ export class EmailCore extends EventEmitter<CoreEvents> {
   readonly playbook: PlaybookStore;
   /** What the user does with inbox mail (local only) and the rules it suggests. */
   readonly habits: HabitStore;
+  /** Messages and senders whose remote images the user allowed. */
+  readonly remoteImages: RemoteImageStore;
   readonly dataDir: string;
   private secrets: SecretStore;
   private sessions = new Map<string, AccountSession>();
@@ -116,6 +119,7 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     this.playbook = new PlaybookStore(db);
     this.habits = new HabitStore(db);
     this.habits.purge();
+    this.remoteImages = new RemoteImageStore(db);
     this.secrets = opts.secrets ?? new FileSecretStore(this.dataDir);
     this.log = opts.log ?? (() => undefined);
     this.discoverDeps = opts.discover ?? {};
@@ -754,6 +758,22 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     const r = this.ai.setAnnotation(a.accountId, a.scope, a.key, patch, by);
     this.emit('change', this.store.recordChange('annotation.updated', a.accountId, a.key, { scope: a.scope }));
     return r.current;
+  }
+
+  /** Whether this message may load remote images (allowed for it, or for its sender). */
+  remoteImagesFor(id: number): RemoteImagePermission {
+    const m = this.store.getSummary(id);
+    return m ? this.remoteImages.permission(m) : { message: false, sender: false };
+  }
+
+  /** Allow or withdraw remote images for one message or for every message from its sender. */
+  setRemoteImages(id: number, scope: 'message' | 'sender', allowed: boolean): RemoteImagePermission {
+    const m = this.store.getSummary(id);
+    if (!m) throw new Error(`Zpráva ${id} neexistuje`);
+    if (scope === 'sender' && !m.from?.address) throw new Error('Zpráva nemá adresu odesílatele');
+    this.remoteImages.set(scope === 'sender' ? RemoteImageStore.senderKey(m.from!.address) : RemoteImageStore.messageKey(m), allowed);
+    this.emit('change', this.store.recordChange('settings.updated', m.accountId, id, { remoteImages: scope, allowed }));
+    return this.remoteImages.permission(m);
   }
 
   /** Rules suggested from the user's habits (see HabitStore.suggestions). */

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { PaperclipIcon } from './icons.js';
 import { domainOf, type QuickRuleRequest } from './QuickRule.js';
-import { folderLabels } from './util.js';
+import { folderLabels, accountTint, accountHues } from './util.js';
 import { FolderSelect } from './FolderSelect.js';
 import { api, type AccountView, type FolderView, type MessageSummary, type MessageView } from './api.js';
 import { FOLDER_LABEL, PRIORITY_LABEL, fmtDate, fmtSize, full, hue, initials, who } from './util.js';
@@ -17,6 +17,78 @@ interface Actions {
   reply: (all: boolean) => unknown;
   forward: () => unknown;
   editDraft: () => unknown;
+}
+
+/**
+ * Remote images: blocked by default. "Zobrazit" shows them now; "Vždy u této zprávy" and "Vždy od
+ * odesílatele" remember it (also on the user's other computers). A remembered permission can be
+ * withdrawn here.
+ */
+function RemoteImagesNote(p: { m: MessageView; shown: boolean; onShow: (on: boolean) => void; onChanged: (r: MessageView['remoteImages']) => void; guard: Guard }) {
+  const { m } = p;
+  const sender = m.from?.address;
+  const set = async (scope: 'message' | 'sender', allowed: boolean, ok: string) => {
+    const r = await p.guard(api.setRemoteImages(m.id, scope, allowed), ok);
+    if (!r) return;
+    p.onChanged(r);
+    p.onShow(r.message || r.sender);
+  };
+  if (!p.shown) {
+    return (
+      <span className="remote-note">
+        Vzdálené obrázky jsou blokované.
+        <button className="link" onClick={() => p.onShow(true)} title="Zobrazit jen teď">
+          Zobrazit
+        </button>
+        <button className="link" onClick={() => void set('message', true, 'U této zprávy se obrázky budou zobrazovat vždy')}>
+          Vždy u této zprávy
+        </button>
+        {sender && (
+          <button className="link" onClick={() => void set('sender', true, `Obrázky od ${sender} se budou zobrazovat vždy`)} title={`Všechny zprávy od ${sender}`}>
+            Vždy od odesílatele
+          </button>
+        )}
+      </span>
+    );
+  }
+  if (m.remoteImages.sender) {
+    return (
+      <span className="remote-note">
+        Obrázky od {sender} se zobrazují vždy.
+        <button className="link" onClick={() => void set('sender', false, `Obrázky od ${sender} budou zase blokované`)}>
+          Zrušit
+        </button>
+      </span>
+    );
+  }
+  if (m.remoteImages.message) {
+    return (
+      <span className="remote-note">
+        U této zprávy se obrázky zobrazují vždy.
+        <button className="link" onClick={() => void set('message', false, 'Obrázky u této zprávy budou zase blokované')}>
+          Zrušit
+        </button>
+        {sender && (
+          <button className="link" onClick={() => void set('sender', true, `Obrázky od ${sender} se budou zobrazovat vždy`)}>
+            Vždy od odesílatele
+          </button>
+        )}
+      </span>
+    );
+  }
+  return (
+    <span className="remote-note">
+      Obrázky jsou zobrazené jen teď.
+      <button className="link" onClick={() => void set('message', true, 'U této zprávy se obrázky budou zobrazovat vždy')}>
+        Zapamatovat u zprávy
+      </button>
+      {sender && (
+        <button className="link" onClick={() => void set('sender', true, `Obrázky od ${sender} se budou zobrazovat vždy`)}>
+          Vždy od odesílatele
+        </button>
+      )}
+    </span>
+  );
 }
 
 /**
@@ -183,6 +255,7 @@ export function Reader(p: {
       .then(async (msg) => {
         if (!alive) return;
         setM(msg);
+        setAllowRemote(msg.remoteImages.message || msg.remoteImages.sender);
         setThread(await api.thread(msg.id));
         if (!msg.flags.seen) void api.setFlags([msg.id], { seen: true });
       })
@@ -204,7 +277,7 @@ export function Reader(p: {
   const others = thread.filter((t) => t.id !== m.id);
 
   return (
-    <section className="reader">
+    <section className={`reader ${accountHues(p.accounts).has(m.accountId) ? 'acc-tint' : ''}`} style={accountTint(accountHues(p.accounts), m.accountId)}>
       <div className="toolbar">
         {m.folderSpecialUse === 'drafts' ? (
           <button className="primary" onClick={() => p.actions.editDraft()} title="Otevřít koncept k úpravě a odeslání (Enter)">
@@ -343,14 +416,7 @@ export function Reader(p: {
             <button className={`chip ${!htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(false)}>
               Text
             </button>
-            {htmlOn && hasRemote && !allowRemote && (
-              <span className="remote-note">
-                Vzdálené obrázky jsou blokované.{' '}
-                <button className="link" onClick={() => setAllowRemote(true)}>
-                  Zobrazit
-                </button>
-              </span>
-            )}
+            {htmlOn && hasRemote && <RemoteImagesNote m={m} shown={allowRemote} onShow={setAllowRemote} onChanged={(r) => setM({ ...m, remoteImages: r })} guard={p.guard} />}
           </div>
         )}
         <div className="body">{m.html && htmlOn ? <HtmlBody html={m.html} allowRemote={allowRemote} /> : <TextBody text={m.text} />}</div>

@@ -11,3 +11,4 @@ export * from './playbook.js';
 export { decideProposal } from './agent.js';
 export * from './habits.js';
 export * from './sync.js';
+export * from './remote-images.js';
