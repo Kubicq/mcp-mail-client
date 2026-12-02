@@ -66,9 +66,7 @@ function Attachments({ files, guard }: { files: MessageView['attachments']; guar
           <span className="chevron" aria-hidden>
             {open ? '▾' : '▸'}
           </span>
-          <PaperclipIcon /> <strong>{n} {n < 5 ? 'přílohy' : 'příloh'}</strong> <span className="muted">· {fmtSize(total)}</span>
-          {!open && <span className="muted att-names">{files.map((a) => a.filename).join(', ')}</span>}
-        </button>
+          <PaperclipIcon /> <strong>{n} {n < 5 ? 'přílohy' : 'příloh'}</strong> <span className="muted">· {fmtSize(total)}</span>        </button>
         <button onClick={() => void saveAll()} title="Uložit všechny přílohy do vybrané složky">
           ⤓ Uložit vše…
         </button>

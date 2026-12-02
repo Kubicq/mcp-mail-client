@@ -1734,13 +1734,6 @@ button.avatar:hover {
   width: 10px;
   color: var(--muted);
 }
-.att-names {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  margin-left: 4px;
-  font-size: 12px;
-}
 .att-group .attachments.list {
   flex-direction: column;
   flex-wrap: nowrap;
