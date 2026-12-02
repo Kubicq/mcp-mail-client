@@ -262,4 +262,12 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE annotations ADD COLUMN todo_done_at TEXT;
   ALTER TABLE annotations ADD COLUMN reminded_at TEXT;
   `,
+  /* v8: pictures of senders (own ones per address/domain, automatically found company logos) */ `
+  CREATE TABLE avatars (
+    key           TEXT PRIMARY KEY,                -- 'addr:<email>' | 'domain:<domain>' | 'auto:<domain>'
+    image         TEXT,                            -- data: URL; null = none found / removed
+    source        TEXT NOT NULL,                   -- 'manual' | 'removed' | 'bimi' | 'site' | 'none'
+    updated_at    TEXT NOT NULL
+  );
+  `,
 ];

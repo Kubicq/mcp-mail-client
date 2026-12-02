@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { SenderAvatar } from './Avatar.js';
 import { PaperclipIcon } from './icons.js';
 import { domainOf, type QuickRuleRequest } from './QuickRule.js';
 import { folderLabels, accountTint, accountHues } from './util.js';
@@ -358,9 +359,7 @@ export function Reader(p: {
         <AnnotationCard key={`${m.id}-${rev}`} m={m} guard={p.guard} onSaved={() => setRev((r) => r + 1)} />
 
         <div className="msg-head">
-          <div className="avatar big" style={{ background: `hsl(${hue(m.from?.address ?? '')} 55% 52%)` }} aria-hidden>
-            {initials(who(m.from))}
-          </div>
+          <SenderAvatar address={m.from?.address} name={who(m.from)} guard={p.guard} />
           <div className="msg-meta">
             <div>
               <strong>{who(m.from)}</strong> <span className="muted">&lt;{m.from?.address}&gt;</span>

@@ -228,3 +228,21 @@ test('remote images: allowed per message or sender, shared, and a withdrawal tra
   assert.equal(a.core.remoteImages.permission(other).sender, false, 'withdrawn on A too');
   assert.deepEqual((await b.sync.syncNow()).changed, [], 'nothing bounces');
 });
+
+test('own sender pictures travel between computers; a removal too', async () => {
+  const a = await computer('a', ['x@firma.cz']);
+  const b = await computer('b', ['x@firma.cz']);
+  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+  a.core.avatars.updateSettings({ autoLogos: false });
+  b.core.avatars.updateSettings({ autoLogos: false });
+  a.core.setAvatar('domain', 'jana@firma.cz', PNG);
+  await a.sync.syncNow();
+  assert.deepEqual((await b.sync.syncNow()).changed, ['obrázky odesílatelů: 1 změna']);
+  assert.equal(b.core.avatars.forAddresses(['petr@firma.cz'])['petr@firma.cz'], PNG);
+  await tick();
+  b.core.setAvatar('domain', 'petr@firma.cz', null);
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.equal(a.core.avatars.forAddresses(['jana@firma.cz'])['jana@firma.cz'], null, 'removed on A too');
+  assert.deepEqual((await b.sync.syncNow()).changed, [], 'nothing bounces');
+});

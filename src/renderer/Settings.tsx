@@ -686,6 +686,38 @@ function SyncCard({ guard }: { guard: Guard }) {
 }
 
 /** Habit log: what the user does with inbox mail, from which rules are suggested. Local only. */
+/** Pictures of senders: automatic company logos on/off, forget the found ones. */
+function AvatarsCard({ guard }: { guard: Guard }) {
+  const [s, setS] = useState<{ autoLogos: boolean } | null>(null);
+  useEffect(() => void api.avatarSettings().then(setS), []);
+  if (!s) return null;
+  return (
+    <div className="card">
+      <h2>Obrázky odesílatelů</h2>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={s.autoLogos}
+          onChange={async (e) => {
+            const r = await guard(api.avatarSettings({ autoLogos: e.target.checked }), 'Uloženo');
+            if (r) setS(r);
+            void api.clearLogos();
+          }}
+        />
+        Hledat loga firem automaticky
+      </label>
+      <p className="hint">
+        Logo se hledá jen na doméně odesílatele: nejdřív logo, které firma zveřejňuje pro e-maily (BIMI), potom ikona jejího webu. Žádná jiná služba se nekontaktuje;
+        u veřejné pošty (gmail.com, seznam.cz…) se nehledá. Vlastní obrázek nastavíš kliknutím na kolečko u odesílatele v otevřené zprávě – pro adresu, nebo pro celou
+        doménu; vlastní obrázky se sdílejí i s ostatními počítači.
+      </p>
+      <div className="actions wrap">
+        <button onClick={async () => void guard(api.clearLogos(), 'Nalezená loga zapomenuta, při dalším zobrazení se hledají znovu')}>Hledat loga znovu</button>
+      </div>
+    </div>
+  );
+}
+
 function HabitsCard({ guard }: { guard: Guard }) {
   const [st, setSt] = useState<Awaited<ReturnType<typeof api.habitStats>> | null>(null);
   const load = () => void api.habitStats().then(setSt);
@@ -769,6 +801,7 @@ export function Settings(p: { accounts: AccountView[]; onChanged: () => void; gu
       <AppearanceCard />
       <SyncCard guard={p.guard} />
       <HabitsCard guard={p.guard} />
+      <AvatarsCard guard={p.guard} />
       <AboutCard guard={p.guard} />
     </section>
   );

@@ -82,6 +82,17 @@ export function createApi(
     message: async (id: number) => ({ ...(await core.getMessage(id)), annotations: user.annotationsFor(id), remoteImages: core.remoteImagesFor(id) }),
     // remote images: allowed for one message or for a sender (remembered, shared with other computers)
     setRemoteImages: (id: number, scope: 'message' | 'sender', allowed: boolean) => core.setRemoteImages(id, scope, allowed),
+    // pictures of senders instead of initials
+    avatars: (addresses: string[]) => core.avatars.forAddresses(addresses.slice(0, 500)),
+    avatarInfo: (address: string) => core.avatars.info(address),
+    setAvatar: (scope: 'address' | 'domain', address: string, image: string | null) => core.setAvatar(scope, address, image),
+    refreshLogo: (address: string) => core.avatars.refresh(address),
+    avatarSettings: (patch?: { autoLogos?: boolean }) => (patch ? core.avatars.updateSettings(patch) : core.avatars.settings()),
+    clearLogos: () => {
+      const n = core.avatars.clearAuto();
+      core.emit('change', core.store.recordChange('settings.updated', null, 'avatars', { avatars: true, auto: true }));
+      return n;
+    },
     thread: (id: number) => core.store.search({ threadId: core.store.getSummary(id)?.threadId ?? '-', order: 'oldest', limit: 200 }).messages,
     contacts: (query: string) => core.ai.contacts({ query, limit: 8 }),
 

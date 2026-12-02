@@ -10,6 +10,8 @@ import { PlaybookStore, ruleMatches, type MatchableMessage, type Rule, type Rule
 import { stripQuoted } from './extract.js';
 import { HabitStore, actionFor, type RecordedAction } from './habits.js';
 import { RemoteImageStore, type RemoteImagePermission } from './remote-images.js';
+import { AvatarStore } from './avatars.js';
+import type { LogoFinder } from './logo-finder.js';
 import { discoverAccount, type DiscoverDeps, type DiscoveredConfig } from './discover.js';
 import { AccountSession, imapFlagNames } from './imap/session.js';
 import { FileSecretStore, secretKey, type SecretStore } from './secrets.js';
@@ -78,6 +80,8 @@ export interface CoreOptions {
   /** Override network lookups used by server autodiscovery (tests). */
   discover?: Partial<DiscoverDeps>;
   log?: (msg: string, extra?: unknown) => void;
+  /** Company logo lookup (tests replace it; default: BIMI and the website icon). */
+  logoFinder?: LogoFinder;
 }
 
 export interface CoreEvents {
@@ -104,6 +108,8 @@ export class EmailCore extends EventEmitter<CoreEvents> {
   readonly habits: HabitStore;
   /** Messages and senders whose remote images the user allowed. */
   readonly remoteImages: RemoteImageStore;
+  /** Pictures of senders: the user's own and automatically found company logos. */
+  readonly avatars: AvatarStore;
   readonly dataDir: string;
   private secrets: SecretStore;
   private sessions = new Map<string, AccountSession>();
@@ -120,6 +126,10 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     this.habits = new HabitStore(db);
     this.habits.purge();
     this.remoteImages = new RemoteImageStore(db);
+    this.avatars = new AvatarStore(db, {
+      finder: opts.logoFinder,
+      onChange: (auto) => this.emit('change', this.store.recordChange('settings.updated', null, 'avatars', { avatars: true, auto })),
+    });
     this.secrets = opts.secrets ?? new FileSecretStore(this.dataDir);
     this.log = opts.log ?? (() => undefined);
     this.discoverDeps = opts.discover ?? {};
@@ -366,6 +376,7 @@ export class EmailCore extends EventEmitter<CoreEvents> {
   }
 
   async close(): Promise<void> {
+    this.avatars.close();
     if (this.trashTimer) clearInterval(this.trashTimer);
     if (this.trashFirstRun) clearTimeout(this.trashFirstRun);
     this.trashTimer = this.trashFirstRun = null;
@@ -758,6 +769,12 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     const r = this.ai.setAnnotation(a.accountId, a.scope, a.key, patch, by);
     this.emit('change', this.store.recordChange('annotation.updated', a.accountId, a.key, { scope: a.scope }));
     return r.current;
+  }
+
+  /** Set or remove the user's own picture for an address or a whole domain. */
+  setAvatar(scope: 'address' | 'domain', address: string, image: string | null): void {
+    this.avatars.setManual(scope, address, image);
+    this.emit('change', this.store.recordChange('settings.updated', null, 'avatars', { avatars: true }));
   }
 
   /** Whether this message may load remote images (allowed for it, or for its sender). */

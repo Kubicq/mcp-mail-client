@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Avatar } from './Avatar.js';
 import { api } from './api.js';
 import { TRASH_RETENTION, accountTint, accountHues } from './util.js';
 import { setLayout, useLayout } from './layout.js';
@@ -242,9 +243,7 @@ export function MessageList(p: {
               role="button"
               tabIndex={-1}
             >
-              <div className="avatar" style={{ background: `hsl(${hue(m.from?.address ?? '')} 55% 52%)` }} aria-hidden>
-                {initials(name)}
-              </div>
+              <Avatar address={m.from?.address} name={name} />
               <div className="row-main">
                 <div className="row-top">
                   <span className="row-from">{shown}</span>
