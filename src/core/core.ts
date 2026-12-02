@@ -18,6 +18,7 @@ import { FileSecretStore, secretKey, type SecretStore } from './secrets.js';
 import { buildRaw, extractSignatureHtml, plainSignature, smtpSend, smtpVerify } from './smtp/compose.js';
 import type {
   Account,
+  AttachmentInfo,
   MessageSummary,
   AccountSettings,
   AiPolicy,
@@ -426,6 +427,38 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     const content = await this.session(loc.accountId).downloadPart(a.messageId, a.partId);
     return { filename: a.filename, contentType: a.contentType, content };
   }
+
+  /**
+   * The HTML body with its embedded pictures (`<img src="cid:…">`, parts of the message itself, e.g. a
+   * logo or a QR code for payment) turned into data: URLs, so the sandboxed viewer can show them.
+   * Only image parts, at most 3 MB each; remembered for the last few messages.
+   */
+  async htmlWithInlineImages(m: { id: number; html: string | null; attachments: AttachmentInfo[] }): Promise<string | null> {
+    if (!m.html || !/\bcid:/i.test(m.html)) return m.html;
+    const cached = this.inlineCache.get(m.id);
+    if (cached) return cached;
+    const byCid = new Map(m.attachments.filter((a) => a.contentId && a.contentType.toLowerCase().startsWith('image/') && a.size <= 3_000_000).map((a) => [a.contentId!.toLowerCase(), a]));
+    const wanted = new Set<string>();
+    for (const [, raw] of m.html.matchAll(/cid:([^"'\s)>]+)/gi)) {
+      const id = decodeURIComponent(raw!).replace(/^<|>$/g, '').toLowerCase();
+      if (byCid.has(id)) wanted.add(id);
+    }
+    const urls = new Map<string, string>();
+    for (const id of wanted) {
+      const a = byCid.get(id)!;
+      try {
+        const file = await this.getAttachment(a.id);
+        urls.set(id, `data:${a.contentType.toLowerCase()};base64,${file.content.toString('base64')}`);
+      } catch (e) {
+        this.log(`inline image ${a.filename} failed`, (e as Error).message);
+      }
+    }
+    const html = m.html.replace(/cid:([^"'\s)>]+)/gi, (all, raw: string) => urls.get(decodeURIComponent(raw).replace(/^<|>$/g, '').toLowerCase()) ?? all);
+    this.inlineCache.set(m.id, html);
+    if (this.inlineCache.size > 20) this.inlineCache.delete(this.inlineCache.keys().next().value!);
+    return html;
+  }
+  private inlineCache = new Map<number, string>();
 
   changesSince(cursor: number, opts?: { accountId?: string; limit?: number }) {
     return this.store.changesSince(cursor, opts);

@@ -356,3 +356,35 @@ test('IDLE push delivers new mail without polling', async () => {
   const c = await got;
   assert.equal(c.accountId, accountId);
 });
+
+test('pictures embedded in the message (cid:) are shown as data: URLs', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  await inject(`From: STARNET <fakturace@starnet.cz>
+To: Test User <testuser@example.com>
+Subject: Údaje pro platbu
+Message-ID: <cid-test@stis>
+Date: ${new Date().toUTCString()}
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="REL"
+
+--REL
+Content-Type: text/html; charset=utf-8
+
+<p>Platba</p><img src="cid:qr123@symfony"><img src="CID:missing@x">
+--REL
+Content-Type: image/png; name="qrcode.png"
+Content-Transfer-Encoding: base64
+Content-ID: <qr123@symfony>
+Content-Disposition: inline; filename="qrcode.png"
+
+${png}
+--REL--
+`);
+  await core.sync(accountId);
+  const id = core.search({ accountId, subject: 'Údaje pro platbu' }).messages[0]!.id;
+  const m = await core.getMessage(id);
+  const html = (await core.htmlWithInlineImages(m))!;
+  assert.ok(html.includes(`src="data:image/png;base64,${png}"`), html);
+  assert.ok(html.includes('src="CID:missing@x"'), 'an unknown part is left alone');
+  assert.equal(await core.htmlWithInlineImages(m), html, 'remembered');
+});
