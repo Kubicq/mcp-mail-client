@@ -11,7 +11,7 @@ daná oprávnění pro každý účet, odeslání může čekat na tvé schvále
 
 **Uživatelský návod:** [NAVOD.md](NAVOD.md)
 
-**Verze:** 0.5.0 · jádro, MCP server, desktopová aplikace, pokyny a pravidla, návrhy pravidel z chování, synchronizace mezi počítači hotové; instalátor z GitHub Releases.
+**Verze:** 0.6.0 · jádro, MCP server, desktopová aplikace, pokyny a pravidla, návrhy pravidel z chování, synchronizace mezi počítači, poznámky a úkoly, obrázky odesílatelů a tmavé e-maily hotové; instalátor z GitHub Releases.
 
 ---
 
