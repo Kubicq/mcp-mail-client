@@ -66,8 +66,14 @@ export function Avatar({ address, name, big, onClick, title }: { address?: strin
 
 /** Read an image file, shrink it to at most 128 px and return a PNG data URL. */
 async function loadImage(file: File): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
+  // A data: URL, not a blob: one: the app's Content-Security-Policy allows only data: images.
+  const url = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as string);
+    r.onerror = () => reject(r.error ?? new Error('read failed'));
+    r.readAsDataURL(file);
+  });
+  {
     const img = new Image();
     img.src = url;
     await img.decode();
@@ -80,8 +86,6 @@ async function loadImage(file: File): Promise<string> {
     c.height = h;
     c.getContext('2d')!.drawImage(img, 0, 0, w, h);
     return c.toDataURL('image/png');
-  } finally {
-    URL.revokeObjectURL(url);
   }
 }
 
@@ -89,7 +93,7 @@ function pickFile(): Promise<File | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml';
+    input.accept = 'image/*';
     input.onchange = () => resolve(input.files?.[0] ?? null);
     input.click();
   });
@@ -107,7 +111,7 @@ export function SenderAvatar({ address, name, guard }: { address?: string; name:
     const f = await pickFile();
     if (!f) return;
     const img = await loadImage(f).catch(() => null);
-    if (!img) return void guard(Promise.reject(new Error('Soubor se nepodařilo načíst jako obrázek')));
+    if (!img) return void guard(Promise.reject(new Error(`Soubor ${f.name} se nepodařilo načíst jako obrázek (podporované: PNG, JPEG, WebP, GIF, SVG, BMP, ICO)`)));
     await guard(api.setAvatar(scope, address, img), `Obrázek nastaven ${label}`);
   };
 
