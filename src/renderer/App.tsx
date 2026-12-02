@@ -445,6 +445,7 @@ export function App() {
             guard={guard}
             onTag={openTag}
             onQuickRule={setQuickRule}
+            onOpenMessage={openMessage}
           />
         </div>
       )}

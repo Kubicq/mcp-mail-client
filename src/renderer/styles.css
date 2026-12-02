@@ -1764,3 +1764,93 @@ button.avatar:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* conversation: the thread's messages as separate cards, opening in place */
+.thread-view {
+  margin: 6px 0 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.thread-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 13px;
+}
+.thread-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.thread-card.open {
+  background: transparent;
+}
+.thread-card.current {
+  border-style: dashed;
+  background: transparent;
+}
+.thread-card.current .thread-snippet {
+  color: var(--accent);
+}
+.thread-card.unread .thread-from {
+  color: var(--accent);
+}
+.thread-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 170px) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+}
+button.thread-row {
+  cursor: pointer;
+}
+button.thread-row:hover {
+  background: var(--accent-soft);
+}
+.thread-row .avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
+}
+.thread-from {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-body {
+  border-top: 1px solid var(--border);
+  padding: 10px 12px;
+}
+.thread-actions {
+  margin-top: 8px;
+}
+.thread-more {
+  width: 100%;
+  margin-bottom: 6px;
+  border: 1px dashed var(--border);
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 3px;
+  border-radius: 8px;
+}
+.mail-frame.compact {
+  height: 360px;
+}

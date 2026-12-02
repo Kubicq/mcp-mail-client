@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { SenderAvatar } from './Avatar.js';
+import { Avatar, SenderAvatar } from './Avatar.js';
 import { darkenHtml } from './darkmail.js';
 import { useIsDark } from './theme.js';
 import { PaperclipIcon } from './icons.js';
@@ -161,7 +161,7 @@ function RemoteImagesNote(p: { m: MessageView; shown: boolean; onShow: (on: bool
  * Email HTML in a sandboxed iframe: no scripts, no same-origin, remote content blocked by CSP until the
  * user allows it, links open in the system browser (window open handler in main).
  */
-export function HtmlBody({ html, allowRemote, darkMail }: { html: string; allowRemote: boolean; darkMail?: boolean }) {
+export function HtmlBody({ html, allowRemote, darkMail, compact }: { html: string; allowRemote: boolean; darkMail?: boolean; compact?: boolean }) {
   const appDark = useIsDark();
   /** The e-mail itself redrawn in dark colors (see darkmail.ts); otherwise only dimmed a little. */
   const dark = appDark && !!darkMail;
@@ -187,7 +187,7 @@ body{padding:4px 2px}img{max-width:100%;height:auto}table{max-width:100%}pre{whi
   // viewport-based height (CSS .mail-frame) and scrolls on its own.
   return (
     <iframe
-      className={`mail-frame ${dark ? 'dark' : appDark ? 'dim' : ''}`}
+      className={`mail-frame ${compact ? 'compact' : ''} ${dark ? 'dark' : appDark ? 'dim' : ''}`}
       sandbox="allow-popups allow-popups-to-escape-sandbox"
       referrerPolicy="no-referrer"
       srcDoc={srcdoc}
@@ -315,6 +315,8 @@ export function Reader(p: {
   guard: Guard;
   onTag: (tag: string) => void;
   onQuickRule: (r: QuickRuleRequest) => void;
+  /** Show another message (from the thread) as the main one. */
+  onOpenMessage: (id: number) => void;
 }) {
   const [m, setM] = useState<MessageView | null>(null);
   const [thread, setThread] = useState<MessageSummary[]>([]);
@@ -435,18 +437,7 @@ export function Reader(p: {
           </div>
         )}
 
-        {others.length > 0 && (
-          <details className="thread">
-            <summary>Vlákno: {thread.length} zpráv</summary>
-            {thread.map((t) => (
-              <div key={t.id} className={`thread-item ${t.id === m.id ? 'current' : ''}`}>
-                <span>{who(t.from)}</span>
-                <span className="muted ellipsis">{t.snippet}</span>
-                <span className="muted">{fmtDate(t.date)}</span>
-              </div>
-            ))}
-          </details>
-        )}
+        {others.length > 0 && <Thread key={m.id} thread={thread} currentId={m.id} guard={p.guard} darkMail={darkMail} onOpen={p.onOpenMessage} />}
 
         <AnnotationCard key={`${m.id}-${rev}`} m={m} guard={p.guard} onSaved={() => setRev((r) => r + 1)} />
 
@@ -507,5 +498,136 @@ export function Reader(p: {
         <div className="body">{m.html && htmlOn ? <HtmlBody html={m.html} allowRemote={allowRemote} darkMail={darkMail} /> : <TextBody text={m.text} />}</div>
       </div>
     </section>
+  );
+}
+
+const czCount = (n: number, one: string, few: string, many: string) => (n === 1 ? one : n >= 2 && n <= 4 ? few : many);
+
+/**
+ * The conversation: every message of the thread in order, each on its own card. A card opens in
+ * place (whole text, attachments); "Otevřít" makes it the main message. The one shown below is
+ * marked. Long threads show the first and the last three, the middle folded.
+ */
+function Thread({ thread: all, currentId, guard, darkMail, onOpen }: { thread: MessageSummary[]; currentId: number; guard: Guard; darkMail: boolean; onOpen: (id: number) => void }) {
+  // The same message in more folders or accounts (a copy in Archive, two accounts on one mailbox)
+  // is shown once: the shown message's copy, else the first one.
+  const thread = useMemo(() => {
+    const cur = all.find((t) => t.id === currentId);
+    const seen = new Set<string>(cur?.messageId ? [cur.messageId] : []);
+    return all.filter((t) => t.id === currentId || !t.messageId || (!seen.has(t.messageId) && !!seen.add(t.messageId)));
+  }, [all, currentId]);
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [showAll, setShowAll] = useState(thread.length <= 6);
+  const others = thread.filter((t) => t.id !== currentId);
+  const allOpen = others.every((t) => open.has(t.id));
+  const toggle = (id: number) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  if (thread.length < 2) return null;
+  const shown = showAll ? thread : [thread[0]!, ...thread.slice(-3)];
+  const hidden = thread.length - shown.length;
+  return (
+    <section className="thread-view">
+      <div className="thread-head">
+        <span className="muted">
+          Vlákno · {thread.length} {czCount(thread.length, 'zpráva', 'zprávy', 'zpráv')}
+        </span>
+        <button
+          className="link"
+          onClick={() => {
+            if (allOpen) setOpen(new Set());
+            else {
+              setOpen(new Set(others.map((t) => t.id)));
+              setShowAll(true);
+            }
+          }}
+        >
+          {allOpen ? 'Sbalit vše' : 'Rozbalit vše'}
+        </button>
+      </div>
+      {shown.map((t, i) => (
+        <div key={t.id} className="thread-slot">
+          {hidden > 0 && i === 1 && (
+            <button className="thread-more" onClick={() => setShowAll(true)}>
+              … {hidden} {czCount(hidden, 'další zpráva', 'další zprávy', 'dalších zpráv')}
+            </button>
+          )}
+          {t.id === currentId ? (
+            <div className="thread-card current">
+              <div className="thread-row">
+                <Avatar address={t.from?.address} name={who(t.from)} />
+                <span className="thread-from">{who(t.from)}</span>
+                <span className="thread-snippet">tato zpráva · zobrazená níže</span>
+                <span className="muted">{fmtDate(t.date)}</span>
+              </div>
+            </div>
+          ) : (
+            <ThreadCard t={t} open={open.has(t.id)} onToggle={() => toggle(t.id)} guard={guard} darkMail={darkMail} onOpen={onOpen} />
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function ThreadCard({ t, open, onToggle, guard, darkMail, onOpen }: { t: MessageSummary; open: boolean; onToggle: () => void; guard: Guard; darkMail: boolean; onOpen: (id: number) => void }) {
+  const [msg, setMsg] = useState<MessageView | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || msg) return;
+    let alive = true;
+    api
+      .message(t.id)
+      .then((x) => {
+        if (!alive) return;
+        const inline = !!x.html && /\bcid:/i.test(x.html);
+        setMsg(inline ? { ...x, html: x.html!.replace(/(["'(])cid:[^"'\s)>]+/gi, '$1' + BLANK) } : x);
+        if (inline) {
+          void api
+            .messageInlineHtml(x.id)
+            .then((html) => alive && setMsg((cur) => (cur ? { ...cur, html } : cur)))
+            .catch(() => undefined);
+        }
+      })
+      .catch((e: Error) => alive && setErr(e.message));
+    return () => {
+      alive = false;
+    };
+  }, [open, t.id, msg]);
+  const to = [...t.to, ...t.cc].map((a) => a.name || a.address).join(', ');
+  return (
+    <div className={`thread-card ${open ? 'open' : ''} ${t.flags.seen ? '' : 'unread'}`}>
+      <button className="thread-row" onClick={onToggle} title={open ? 'Sbalit' : 'Rozbalit'}>
+        <Avatar address={t.from?.address} name={who(t.from)} />
+        <span className="thread-from">{who(t.from)}</span>
+        <span className="muted thread-snippet">{open ? `komu: ${to}` : t.snippet}</span>
+        <span className="muted">{fmtDate(t.date, open)}</span>
+      </button>
+      {open && (
+        <div className="thread-body">
+          {err && <div className="error">{err}</div>}
+          {!msg && !err && <div className="muted">Načítám…</div>}
+          {msg && (
+            <>
+              <Attachments files={msg.attachments.filter((a) => !a.inline)} guard={guard} />
+              {msg.html ? (
+                <HtmlBody html={msg.html} allowRemote={msg.remoteImages.message || msg.remoteImages.sender} darkMail={darkMail} compact />
+              ) : (
+                <TextBody text={msg.text} />
+              )}
+              <div className="thread-actions">
+                <button onClick={() => onOpen(t.id)} title="Zobrazit jako hlavní zprávu (odpovědět, přesunout…)">
+                  Otevřít zprávu
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
