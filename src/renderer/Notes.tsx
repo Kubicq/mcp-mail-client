@@ -27,6 +27,31 @@ function snoozeTimes(): [string, string][] {
   ];
 }
 
+/** ISO time → value of an <input type="datetime-local"> in local time. */
+const toLocalInput = (iso: string) => {
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
+/**
+ * Own date and time: picked in peace (date and time separately, the picker may be opened several
+ * times) and saved only with "Nastavit" or Enter.
+ */
+function CustomTime({ initial, onSet }: { initial: string | null; onSet: (iso: string) => void }) {
+  const [value, setValue] = useState(() => toLocalInput(initial ?? snoozeTimes()[1]![1]));
+  const at = value ? new Date(value) : null;
+  const ok = !!at && !Number.isNaN(at.getTime());
+  const set = () => ok && onSet(at!.toISOString());
+  return (
+    <span className="custom-time">
+      <input type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && set()} />
+      <button className="primary" disabled={!ok} onClick={set}>
+        Nastavit
+      </button>
+    </span>
+  );
+}
+
 /** Number of reminders that are due, for the sidebar badge (kept fresh on note changes). */
 export function useDueNotes(): number {
   const [n, setN] = useState(0);
@@ -156,10 +181,7 @@ export function Notes({ guard, onOpen }: { guard: Guard; onOpen: (messageId: num
                     {label}
                   </button>
                 ))}
-                <input
-                  type="datetime-local"
-                  onChange={(e) => e.target.value && void update(n, { remindAt: new Date(e.target.value).toISOString() }, `Připomenu ${fmtDate(new Date(e.target.value).toISOString(), true)}`)}
-                />
+                <CustomTime initial={n.remindAt} onSet={(at) => void update(n, { remindAt: at }, `Připomenu ${fmtDate(at, true)}`)} />
               </div>
             )}
           </div>

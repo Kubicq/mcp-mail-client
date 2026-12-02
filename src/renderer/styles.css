@@ -1699,3 +1699,9 @@ button.avatar:hover {
 .mail-frame.dark {
   background: #1d2026;
 }
+
+.custom-time {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
