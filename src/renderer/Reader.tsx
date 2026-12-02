@@ -22,6 +22,68 @@ interface Actions {
   editDraft: () => unknown;
 }
 
+/** One attachment: open on click, save with the arrow. */
+function AttachmentChip({ a, guard }: { a: MessageView['attachments'][number]; guard: Guard }) {
+  return (
+    <div className="att">
+      <button className="att-open" onClick={() => guard(api.openAttachment(a.id))} title="Otevřít">
+        <PaperclipIcon /> <span className="att-name">{a.filename}</span> <span className="muted">{fmtSize(a.size)}</span>
+      </button>
+      <button className="icon" onClick={() => guard(api.saveAttachment(a.id), 'Uloženo')} title="Uložit jako…">
+        ⤓
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Attachments of a message. One file: shown as it is. More: a single line with how many there are,
+ * their total size and "Uložit vše"; "Zobrazit" unfolds the list, each file can be opened or saved.
+ */
+function Attachments({ files, guard }: { files: MessageView['attachments']; guard: Guard }) {
+  const [open, setOpen] = useState(false);
+  if (!files.length) return null;
+  if (files.length === 1) {
+    return (
+      <div className="attachments">
+        <AttachmentChip a={files[0]!} guard={guard} />
+      </div>
+    );
+  }
+  const total = files.reduce((s, a) => s + a.size, 0);
+  const n = files.length;
+  const saveAll = async () => {
+    const r = await guard(api.saveAttachments(files.map((a) => a.id)));
+    if (r) {
+      void guard(Promise.resolve(r), `Uloženo ${r.count} ${r.count < 5 ? 'soubory' : 'souborů'} do ${r.dir}`);
+      void api.showInFolder(r.dir);
+    }
+  };
+  return (
+    <div className={`att-group ${open ? 'open' : ''}`}>
+      <div className="att-summary">
+        <button className="att-toggle" onClick={() => setOpen(!open)} title={open ? 'Skrýt přílohy' : 'Zobrazit všechny přílohy'}>
+          <span className="chevron" aria-hidden>
+            {open ? '▾' : '▸'}
+          </span>
+          <PaperclipIcon /> <strong>{n} {n < 5 ? 'přílohy' : 'příloh'}</strong> <span className="muted">· {fmtSize(total)}</span>
+          {!open && <span className="muted att-names">{files.map((a) => a.filename).join(', ')}</span>}
+        </button>
+        <button onClick={() => void saveAll()} title="Uložit všechny přílohy do vybrané složky">
+          ⤓ Uložit vše…
+        </button>
+      </div>
+      {open && (
+        <div className="attachments list">
+          {files.map((a) => (
+            <AttachmentChip key={a.id} a={a} guard={guard} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Transparent 1×1 picture standing in for an embedded one until it arrives. */
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
@@ -422,22 +484,7 @@ export function Reader(p: {
           </div>
         )}
 
-        {m.attachments.filter((a) => !a.inline).length > 0 && (
-          <div className="attachments">
-            {m.attachments
-              .filter((a) => !a.inline)
-              .map((a) => (
-                <div key={a.id} className="att">
-                  <button className="att-open" onClick={() => p.guard(api.openAttachment(a.id))} title="Otevřít">
-                    <PaperclipIcon /> {a.filename} <span className="muted">{fmtSize(a.size)}</span>
-                  </button>
-                  <button className="icon" onClick={() => p.guard(api.saveAttachment(a.id), 'Uloženo')} title="Uložit jako…">
-                    ⤓
-                  </button>
-                </div>
-              ))}
-          </div>
-        )}
+        <Attachments files={m.attachments.filter((a) => !a.inline)} guard={p.guard} />
 
         {m.html && (
           <div className="body-switch">

@@ -162,6 +162,26 @@ export function createApi(
       writeFileSync(r.filePath, a.content);
       return r.filePath;
     },
+    /** Save several attachments into a folder the user picks; never overwrites (adds " (2)"…). */
+    saveAttachments: async (ids: number[]) => {
+      const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()!, { properties: ['openDirectory', 'createDirectory'], title: 'Uložit přílohy do složky' });
+      if (r.canceled || !r.filePaths[0]) return null;
+      const dir = r.filePaths[0];
+      const saved: string[] = [];
+      for (const id of ids) {
+        const a = await core.getAttachment(id);
+        const clean = basename(a.filename).replace(/[<>:"/\\|?*]/g, '_') || `priloha-${id}`;
+        const dot = clean.lastIndexOf('.');
+        const [stem, ext] = dot > 0 ? [clean.slice(0, dot), clean.slice(dot)] : [clean, ''];
+        let file = join(dir, clean);
+        for (let n = 2; existsSync(file); n++) file = join(dir, `${stem} (${n})${ext}`);
+        writeFileSync(file, a.content);
+        saved.push(file);
+      }
+      return { dir, count: saved.length };
+    },
+    /** Show a folder (or a file in it) in Explorer. */
+    showInFolder: (path: string) => shell.showItemInFolder(path),
     appInfo: () => appInfo(core.dataDir),
     checkForUpdate: () => checkForUpdate(),
     openDataDir: async () => {
