@@ -53,7 +53,8 @@ složku, kterou vidí všechny: síťový disk (např. **Z:**), **Google Disk** 
 Aplikace sama nabídne Z: a Google Disk, pokud je najde; jinak **Vybrat složku…**. Na ostatních počítačích
 vyber stejné místo.
 
-- Sdílí se **pokyny pro AI**, **pravidla pošty**, **poznámky a úkoly** a u účtů **oprávnění AI, podpisy, formát zpráv a mazání koše**.
+- Sdílí se **pokyny pro AI**, **pravidla pošty**, **poznámky a úkoly**, **povolené obrázky z internetu**
+  (u zprávy i odesílatele), **vlastní obrázky odesílatelů** a u účtů **oprávnění AI, podpisy, formát zpráv a mazání koše**.
   Účty se párují podle e-mailové adresy, takže je na každém počítači přidej se stejnou adresou.
 - **Nesdílí se** hesla, nastavení serverů, kolik dní stahovat, pošta (ta je na serveru), deník akcí, vzhled ani rozložení.
 - Změna se na ostatní počítače dostane do minuty (podle toho, jak rychle složku přenáší disk nebo Google Disk).
@@ -96,18 +97,46 @@ vyber stejné místo.
   (dvojklik na okraj vrátí výchozí velikost). Tlačítko **◫ / ⬒** vedle filtrů přepíná, jestli je zpráva
   **vedle** seznamu (sloupce), nebo **pod** ním (pak táhnutím měníš výšku seznamu). Totéž je v Nastavení → Vzhled
   → *Rozložení pošty*, kde jsou i **Výchozí velikosti**. Aplikace si vše pamatuje.
+- **Kompaktní seznam:** tlačítko **☰** vedle filtrů zhustí seznam. V úzkém seznamu má zpráva dva řádky
+  (odesílatel a čas, pod tím předmět), v širokém jeden (odesílatel, předmět, začátek textu, čas). Štítky jsou
+  barevné tečky (název ukáže najetí myší). Dalším kliknutím se vrátíš k plnému zobrazení.
+- **Barvy účtů:** máš-li víc účtů, každý má jemně odlišené pozadí a barevný proužek, v panelu, v seznamu
+  i v liště otevřené zprávy, takže na první pohled poznáš, kam zpráva přišla.
 
 ---
 
 ## 3. Čtení pošty
 
 - Otevřením se zpráva označí jako přečtená.
-- **HTML / Text** přepíná zobrazení. Obrázky z internetu jsou zablokované (nemůžou prozradit, že jsi e-mail
-  otevřel); povolíš je odkazem **Zobrazit**. Odkazy se otevírají ve webovém prohlížeči.
-- **Vlákno:** rozbal „Vlákno: N zpráv“ pro přehled celé konverzace.
-- **Přílohy:** kliknutím otevřeš, ikonou ⤓ uložíš jinam.
+- **HTML / Text** přepíná zobrazení. Odkazy se otevírají ve webovém prohlížeči.
+- **Obrázky z internetu** jsou zablokované (nemůžou prozradit, že jsi e-mail otevřel). Nad zprávou vybereš:
+  **Zobrazit** (jen teď), **Vždy u této zprávy**, nebo **Vždy od odesílatele**. Volbu si aplikace pamatuje.
+  Obrázky vložené přímo do e-mailu (loga, QR kódy) se zobrazí vždy; při otevření se na chvíli můžou objevit
+  až po textu.
+- **Tmavě:** v tmavém režimu aplikace se i e-mail překreslí do tmavých barev (světlá pozadí ztmavnou, tmavý
+  text zesvětlá, barevná tlačítka a obrázky zůstanou). Když se některý e-mail zobrazí špatně, vypni přepínač
+  **☾ Tmavě** nad textem; e-maily se pak ukazují v původních barvách.
+- **Vlákno:** když zpráva patří do konverzace, je nad ní řádek **▸ Vlákno · N zpráv** s účastníky a tím,
+  kolikátá zpráva je otevřená. Kliknutím ho rozbalíš: každá zpráva je na vlastní kartě, kliknutím na kartu
+  ji rozbalíš přímo na místě (text i přílohy), **Rozbalit vše** otevře všechny a **Otevřít zprávu** udělá
+  z karty hlavní zprávu (pak na ni můžeš odpovědět nebo ji přesunout). Smazané zprávy (koš, spam) ve vlákně
+  nejsou, neodeslané koncepty mají štítek **Koncept**. Šipkou **▾** vlákno zase sbalíš.
+- **Přílohy:** jednu přílohu otevřeš kliknutím, ikonou ⤓ ji uložíš jinam. Víc příloh je sbalených do řádku
+  „N příloh · velikost“: **Uložit vše…** je uloží najednou do vybrané složky (stejné názvy se nepřepíšou),
+  šipkou rozbalíš seznam s jednotlivými soubory.
 - **Poznámka k vláknu:** vlastní shrnutí, priorita, úkol a připomínka. Stejné poznámky si zapisuje i AI;
   zůstávají jen u tebe, na server se neposílají. Úkol odškrtneš zaškrtávátkem přímo v poznámce.
+
+### Obrázky odesílatelů
+
+Místo iniciál v kolečku se ukazuje obrázek odesílatele:
+
+- **Logo firmy** se hledá samo podle domény adresy (logo zveřejněné v DNS, jinak ikona webu firmy). U veřejných
+  schránek (gmail.com, seznam.cz…) se nehledá. Hledání vypneš v **Nastavení → Obrázky odesílatelů**, kde je i
+  **Hledat loga znovu**.
+- **Vlastní obrázek:** klikni na kolečko u odesílatele v otevřené zprávě a vyber **Nahrát obrázek pro tuto
+  adresu** nebo **pro celou doménu** (PNG, JPEG, WebP, GIF, SVG…). Vlastní obrázek má přednost před logem; ve
+  stejné nabídce ho zase odebereš nebo necháš logo vyhledat znovu.
 
 ### Poznámky a úkoly
 
@@ -116,7 +145,8 @@ Stránka **Poznámky a úkoly** v levém panelu ukazuje všechny poznámky pohro
 - filtry **Otevřené úkoly**, **Připomínky** (nejbližší nahoře, prošlé zvýrazněné), **Důležité** (naléhavá
   a vysoká priorita) a **Všechny**;
 - kliknutím na předmět otevřeš zprávu; úkol odškrtneš rovnou v seznamu;
-- **Připomenout… / Odložit…** nastaví připomínku (za hodinu, zítra v 8:00, v pondělí v 8:00 nebo vlastní čas),
+- **Připomenout… / Odložit…** nastaví připomínku (za hodinu, zítra v 8:00, v pondělí v 8:00 nebo vlastní čas,
+  který potvrdíš tlačítkem **Nastavit** nebo Enterem),
   **Bez připomínky** ji zruší, **Smazat** odstraní celou poznámku.
 
 Když připomínka nastane, ukáže Windows upozornění; kliknutím na něj se zpráva otevře. Počet prošlých
