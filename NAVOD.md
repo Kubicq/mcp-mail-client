@@ -36,7 +36,8 @@ V **Nastavení → Upravit** u účtu dále nastavíš:
 
 - jméno odesílatele, název účtu, podpis (text i HTML; **Převzít z odeslané zprávy** ho najde sám),
 - formát zpráv (HTML / prostý text),
-- kolik dní stahovat a jak často synchronizovat,
+- kolik dní stahovat a jak často synchronizovat (po zvětšení počtu dní se starší pošta dostáhne sama a nehlásí se
+  jako nová; **0** = všechno),
 - **Koš**: po kolika dnech se zprávy v koši trvale mažou,
 - **Oprávnění AI** (viz [kapitola 8](#8-ai-připojení-chat-a-oprávnění)),
 - **Otestovat připojení** a **Odebrat účet** (na serveru zůstane vše, smaže se jen lokální kopie).
@@ -87,9 +88,13 @@ vyber stejné místo.
 └─────────────┴──────────────────────┴──────────────────────────────┘
 ```
 
-- **Levý panel:** účty a jejich složky, štítky a dole sekce aplikace. Kliknutím na název účtu (▾/▸) sekci
+- **Levý panel:** účty a jejich složky, štítky a dole sekce aplikace. Sekce **Všechny účty** má jen společné
+  **Doručené** všech účtů. Kliknutím na název účtu (▾/▸) sekci
   sbalíš na jeden řádek; u sbaleného účtu zůstane počet nepřečtených. Stav si aplikace pamatuje.
 - **⟳** synchronizuje hned (jinak se nová pošta objeví sama během sekund), **☾/☀** přepíná tmavý a světlý režim.
+- **Nová pošta:** počet nepřečtených v Doručených svítí červeně na ikoně aplikace na hlavním panelu Windows.
+  Upozornění na nový e-mail má tlačítka **Archivovat**, **Přečteno** a **Smazat** (u více zpráv **Vše přečteno**
+  a **Archivovat vše**), takže poštu vyřídíš bez otevření aplikace.
 - **Seznam zpráv:** nahoře hledání a přepínače *Nepřečtené*, *★* (s hvězdičkou) a sponka (s přílohou).
   Hledání nerozlišuje velikost písmen ani diakritiku. Přepínač **Všude** hledá ve všech složkách.
 - **Štítky:** kliknutím na štítek v panelu nebo u zprávy uvidíš poštu s tímto štítkem ze všech složek.
@@ -108,14 +113,18 @@ vyber stejné místo.
 ## 3. Čtení pošty
 
 - Otevřením se zpráva označí jako přečtená.
-- **HTML / Text** přepíná zobrazení. Odkazy se otevírají ve webovém prohlížeči.
+- **HTML | Text** přepíná zobrazení. Odkazy se otevírají ve webovém prohlížeči; po najetí myší na odkaz se jeho
+  adresa ukáže vlevo dole (ověříš, kam opravdu vede). Pravé tlačítko na odkazu nabídne **Otevřít v prohlížeči**,
+  **Kopírovat adresu odkazu** a **Kopírovat text odkazu**.
+- **⧉** v liště zprávy (nebo dvojklik na zprávu v seznamu) otevře zprávu v **samostatném okně**; můžeš v něm
+  odpovídat, přesouvat i mazat.
 - **Obrázky z internetu** jsou zablokované (nemůžou prozradit, že jsi e-mail otevřel). Nad zprávou vybereš:
   **Zobrazit** (jen teď), **Vždy u této zprávy**, nebo **Vždy od odesílatele**. Volbu si aplikace pamatuje.
   Obrázky vložené přímo do e-mailu (loga, QR kódy) se zobrazí vždy; při otevření se na chvíli můžou objevit
   až po textu.
 - **Tmavě:** v tmavém režimu aplikace se i e-mail překreslí do tmavých barev (světlá pozadí ztmavnou, tmavý
-  text zesvětlá, barevná tlačítka a obrázky zůstanou). Když se některý e-mail zobrazí špatně, vypni přepínač
-  **☾ Tmavě** nad textem; e-maily se pak ukazují v původních barvách.
+  text zesvětlá, barevná tlačítka a obrázky zůstanou). Když se některý e-mail zobrazí špatně, přepni nad textem
+  **☾ Tmavé | ☀ Původní** na *Původní*; e-maily se pak ukazují v původních barvách.
 - **Vlákno:** když zpráva patří do konverzace, je nad ní řádek **▸ Vlákno · N zpráv** s účastníky a tím,
   kolikátá zpráva je otevřená. Kliknutím ho rozbalíš: každá zpráva je na vlastní kartě, kliknutím na kartu
   ji rozbalíš přímo na místě (text i přílohy), **Rozbalit vše** otevře všechny a **Otevřít zprávu** udělá
@@ -149,7 +158,8 @@ Stránka **Poznámky a úkoly** v levém panelu ukazuje všechny poznámky pohro
   který potvrdíš tlačítkem **Nastavit** nebo Enterem),
   **Bez připomínky** ji zruší, **Smazat** odstraní celou poznámku.
 
-Když připomínka nastane, ukáže Windows upozornění; kliknutím na něj se zpráva otevře. Počet prošlých
+Když připomínka nastane, ukáže Windows upozornění; kliknutím na něj se zpráva otevře, tlačítkem **Odložit
+o hodinu** ji posuneš a **Hotovo** odškrtne úkol. Počet prošlých
 připomínek svítí u **Poznámky a úkoly** v levém panelu. Upozornění chodí jen při běžící aplikaci; připomínka,
 která prošla, když byla vypnutá, se ozve po spuštění. AI může úkoly taky odškrtávat a hledat (např. „co mám
 rozdělaného?“). Při zapnuté synchronizaci se poznámky přenášejí i na další počítače.
@@ -160,7 +170,7 @@ rozdělaného?“). Při zapnuté synchronizaci se poznámky přenášejí i na 
 
 - **Napsat** (nebo klávesa **C**) otevře novou zprávu. Při psaní adresy aplikace nabízí kontakty, se kterými si
   píšeš; **Tab** vybere první návrh.
-- **Odpovědět / Všem / Přeposlat** v liště zprávy (nebo **R / A / F**). Odpověď všem vynechá tvou vlastní adresu,
+- **Odpovědět**, **⤶** (odpovědět všem) a **↪** (přeposlat) v liště zprávy (nebo **R / A / F**). Odpověď všem vynechá tvou vlastní adresu,
   přeposlání přiloží původní přílohy.
 - Podpis se připojí automaticky, nikdy ne dvakrát.
 - **📎 Příloha** přidá soubory, **Uložit koncept** uloží zprávu do Konceptů na serveru, **Ctrl+Enter** odešle.
