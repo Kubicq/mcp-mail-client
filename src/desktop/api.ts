@@ -33,7 +33,7 @@ export interface NodeCommand {
 
 export function createApi(
   core: EmailCore,
-  ctx: { mcp: () => { url: string | null; error: string | null }; cliPath: string; node: NodeCommand; chat: ChatService; sync: SyncService },
+  ctx: { mcp: () => { url: string | null; error: string | null }; cliPath: string; node: NodeCommand; chat: ChatService; sync: SyncService; openMessageWindow: (id: number) => void; setBadge: (image: string | null, count: number) => void },
 ) {
   const user = new Agent(core, 'user', 'desktop');
   /** Remove the old copy of an edited draft (only ever a message in Drafts). */
@@ -95,6 +95,10 @@ export function createApi(
       core.emit('change', core.store.recordChange('settings.updated', null, 'avatars', { avatars: true, auto: true }));
       return n;
     },
+    /** Unread count on the taskbar button: `image` is the drawn badge (PNG data URL). */
+    setBadge: (image: string | null, count: number) => ctx.setBadge(image, count),
+    /** Show one message in its own window. */
+    openMessageWindow: (id: number) => ctx.openMessageWindow(id),
     thread: (id: number) => core.store.search({ threadId: core.store.getSummary(id)?.threadId ?? '-', order: 'oldest', limit: 200 }).messages,
     contacts: (query: string) => core.ai.contacts({ query, limit: 8 }),
 

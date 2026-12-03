@@ -257,6 +257,7 @@ export function MessageList(p: {
               className={`row ${compact ? 'compact' : ''} ${hues.has(m.accountId) ? 'acc-tint' : ''} ${m.flags.seen ? '' : 'unread'} ${p.activeId === m.id ? 'active' : ''} ${p.selected.includes(m.id) ? 'selected' : ''}`}
               style={accountTint(hues, m.accountId)}
               onClick={(e) => click(e, m.id)}
+              onDoubleClick={() => void api.openMessageWindow(m.id)}
               onContextMenu={(e) => p.onContextMenu(e, m)}
               role="button"
               tabIndex={-1}

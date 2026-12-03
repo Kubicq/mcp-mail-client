@@ -1964,3 +1964,64 @@ button.thread-row:hover {
 .thread-collapse {
   color: var(--muted);
 }
+
+/* link under the mouse, bottom left like in a browser */
+.hover-url {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  z-index: 50;
+  max-width: min(70vw, 900px);
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+  pointer-events: none;
+}
+
+/* message in a window of its own */
+.reader .toolbar .open-window {
+  margin-left: auto;
+}
+.app.standalone .main {
+  padding: 0;
+}
+.app.standalone .reader {
+  border-radius: 0;
+}
+
+/* two joined chips: pick one of two (HTML / Text, dark / original colours) */
+.seg {
+  display: inline-flex;
+}
+.seg .chip {
+  margin: 0;
+}
+.seg .chip:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.seg .chip:last-child {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+}
+.seg .chip.on {
+  position: relative;
+  z-index: 1;
+}
+.seg {
+  flex: none;
+}
+.seg .chip {
+  white-space: nowrap;
+}
+.body-switch {
+  flex-wrap: wrap;
+}

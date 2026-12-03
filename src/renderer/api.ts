@@ -13,6 +13,7 @@ declare global {
       onChat(cb: (e: ChatEvent) => void): () => void;
       onOpenMessage(cb: (messageId: number) => void): () => void;
       onOpenView(cb: (view: 'approvals' | 'notes') => void): () => void;
+      onHoverUrl(cb: (url: string) => void): () => void;
     };
   }
 }
@@ -32,6 +33,7 @@ export const onChange = (cb: (c: Change) => void) => window.emailApp.onChange(cb
 export const onChat = (cb: (e: ChatEvent) => void) => window.emailApp.onChat(cb);
 export const onOpenMessage = (cb: (messageId: number) => void) => window.emailApp.onOpenMessage(cb);
 export const onOpenView = (cb: (view: 'approvals' | 'notes') => void) => window.emailApp.onOpenView(cb);
+export const onHoverUrl = (cb: (url: string) => void) => window.emailApp.onHoverUrl(cb);
 
 export type AccountView = Awaited<ReturnType<Api['listAccounts']>>[number];
 export type MessageView = Awaited<ReturnType<Api['message']>>;

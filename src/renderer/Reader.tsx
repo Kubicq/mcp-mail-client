@@ -317,6 +317,8 @@ export function Reader(p: {
   onQuickRule: (r: QuickRuleRequest) => void;
   /** Show another message (from the thread) as the main one. */
   onOpenMessage: (id: number) => void;
+  /** This is a window of its own showing just this message. */
+  standalone?: boolean;
 }) {
   const [m, setM] = useState<MessageView | null>(null);
   const [thread, setThread] = useState<MessageSummary[]>([]);
@@ -344,6 +346,7 @@ export function Reader(p: {
         // Pictures embedded in the message come from the server: show the message now (empty
         // placeholders), fill them in when they arrive.
         setM(inline ? { ...msg, html: msg.html!.replace(/(["'(])cid:[^"'\s)>]+/gi, '$1' + BLANK) } : msg);
+        if (p.standalone) document.title = `${msg.subject || '(bez předmětu)'} – MCP Mail Client`;
         if (inline) {
           void api
             .messageInlineHtml(msg.id)
@@ -383,13 +386,13 @@ export function Reader(p: {
             <button onClick={() => p.actions.reply(false)} title="Odpovědět (r)">
               ↩ Odpovědět
             </button>
-            <button onClick={() => p.actions.reply(true)} title="Odpovědět všem (a)">
-              ⤶ Všem
+            <button onClick={() => p.actions.reply(true)} title="Odpovědět všem (a)" aria-label="Odpovědět všem">
+              ⤶
             </button>
           </>
         )}
-        <button onClick={() => p.actions.forward()} title="Přeposlat (f)">
-          ↪ Přeposlat
+        <button onClick={() => p.actions.forward()} title="Přeposlat (f)" aria-label="Přeposlat">
+          ↪
         </button>
         <span className="sep" />
         <button onClick={() => p.actions.move('archive', 'Archivováno')} title="Archivovat (e)">
@@ -423,6 +426,11 @@ export function Reader(p: {
         {m.folderSpecialUse === 'trash' && (
           <button className="danger" onClick={() => p.actions.deleteForever()}>
             Smazat trvale
+          </button>
+        )}
+        {!p.standalone && (
+          <button className="open-window" onClick={() => void api.openMessageWindow(m.id)} title="Otevřít zprávu v samostatném okně (dvojklik na zprávu v seznamu)" aria-label="Otevřít v samostatném okně">
+            ⧉
           </button>
         )}
       </div>
@@ -477,20 +485,23 @@ export function Reader(p: {
 
         {m.html && (
           <div className="body-switch">
-            <button className={`chip ${htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(true)}>
-              HTML
-            </button>
-            <button className={`chip ${!htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(false)}>
-              Text
-            </button>
-            {htmlOn && appDark && (
-              <button
-                className={`chip ${darkMail ? 'on' : ''}`}
-                onClick={() => setDarkMail(!darkMail)}
-                title={darkMail ? 'Zobrazit e-mail v původních barvách' : 'Převést barvy e-mailu do tmavého vzhledu'}
-              >
-                {darkMail ? '☾ Tmavě' : '☀ Původní barvy'}
+            <span className="seg" role="group" aria-label="Formát zprávy">
+              <button className={`chip ${htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(true)} aria-pressed={htmlOn} title="Zobrazit zprávu tak, jak ji odesílatel navrhl">
+                HTML
               </button>
+              <button className={`chip ${!htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(false)} aria-pressed={!htmlOn} title="Zobrazit jen prostý text">
+                Text
+              </button>
+            </span>
+            {htmlOn && appDark && (
+              <span className="seg" role="group" aria-label="Barvy e-mailu">
+                <button className={`chip ${darkMail ? 'on' : ''}`} onClick={() => setDarkMail(true)} aria-pressed={darkMail} title="Překreslit e-mail do tmavých barev">
+                  ☾ Tmavé
+                </button>
+                <button className={`chip ${!darkMail ? 'on' : ''}`} onClick={() => setDarkMail(false)} aria-pressed={!darkMail} title="Zobrazit e-mail v barvách, jak ho odesílatel poslal">
+                  ☀ Původní
+                </button>
+              </span>
             )}
             {htmlOn && hasRemote && <RemoteImagesNote m={m} shown={allowRemote} onShow={setAllowRemote} onChanged={(r) => setM({ ...m, remoteImages: r })} guard={p.guard} />}
           </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, onChange, onOpenMessage, onOpenView, type AccountView, type FolderView, type MessageSummary, type SendInput } from './api.js';
+import { api, onChange, onHoverUrl, onOpenMessage, onOpenView, type AccountView, type FolderView, type MessageSummary, type SendInput } from './api.js';
 import { Sidebar, type Mailbox, type TagInfo } from './Sidebar.js';
 import { MessageList, type Filters } from './MessageList.js';
 import { Reader } from './Reader.js';
@@ -20,6 +20,9 @@ export type View = { kind: 'mail' } | { kind: 'settings' } | { kind: 'approvals'
 
 const PAGE = 100;
 
+/** Set when this window shows a single message on its own (opened from the main window). */
+const STANDALONE = Number(new URLSearchParams(location.search).get('message')) || null;
+
 export function App() {
   const [accounts, setAccounts] = useState<AccountView[]>([]);
   const [folders, setFolders] = useState<Record<string, FolderView[]>>({});
@@ -32,7 +35,7 @@ export function App() {
   const [list, setList] = useState<{ total: number; messages: MessageSummary[] }>({ total: 0, messages: [] });
   const [limit, setLimit] = useState(PAGE);
   const [selected, setSelected] = useState<number[]>([]);
-  const [activeId, setActiveId] = useState<number | null>(null);
+  const [activeId, setActiveId] = useState<number | null>(STANDALONE);
   const [compose, setComposeState] = useState<SendInput | null>(null);
   /** Draft being edited in the compose window: it is replaced once the new version is sent or saved. */
   const [editingDraft, setEditingDraft] = useState<number | null>(null);
@@ -138,6 +141,15 @@ export function App() {
   }, []);
   useEffect(() => onOpenMessage(openMessage), [openMessage]);
   useEffect(() => onOpenView((kind) => setView({ kind })), []);
+  // Unread mail in the inboxes of all accounts, as a red number on the app's taskbar button.
+  const unreadInbox = Object.values(folders)
+    .flat()
+    .filter((f) => f.specialUse === 'inbox')
+    .reduce((s, f) => s + (f.unread ?? 0), 0);
+  useEffect(() => {
+    if (STANDALONE) return;
+    void api.setBadge(unreadInbox > 0 ? drawBadge(unreadInbox) : null, unreadInbox).catch(() => undefined);
+  }, [unreadInbox]);
   const dueNotes = useDueNotes();
   const closeTag = () => openMailbox(lastFolder.current);
   const filtersOn = !!(filters.text || filters.unread || filters.flagged || filters.attachments);
@@ -148,6 +160,8 @@ export function App() {
 
   const ids = selected.length ? selected : activeId ? [activeId] : [];
   const nextAfter = (gone: number[]) => {
+    // A message window has nothing to show once its message is moved or deleted.
+    if (STANDALONE) return void setTimeout(() => window.close(), 600);
     const idx = list.messages.findIndex((m) => m.id === activeId);
     const rest = list.messages.filter((m) => !gone.includes(m.id));
     const next = rest[Math.min(Math.max(idx, 0), rest.length - 1)];
@@ -171,7 +185,9 @@ export function App() {
       /** Delete key / trash button: messages already in Trash are deleted for good, others moved to Trash. */
       trash: async () => {
         if (!ids.length) return;
-        const inTrash = ids.every((id) => list.messages.find((m) => m.id === id)?.folderSpecialUse === 'trash');
+        const inTrash = STANDALONE
+          ? (await guard(api.message(STANDALONE)))?.folderSpecialUse === 'trash'
+          : ids.every((id) => list.messages.find((m) => m.id === id)?.folderSpecialUse === 'trash');
         if (!inTrash) {
           const r = await guard(api.move(ids, 'trash'), `Přesunuto do koše: ${ids.length}`);
           if (r) nextAfter(ids);
@@ -380,7 +396,8 @@ export function App() {
   } as React.CSSProperties;
 
   return (
-    <div className={`app ${chatOpen ? 'with-chat' : ''} layout-${layout.orientation}`} style={layoutVars}>
+    <div className={`app ${chatOpen ? 'with-chat' : ''} layout-${layout.orientation} ${STANDALONE ? 'standalone' : ''}`} style={layoutVars}>
+      {!STANDALONE && (<>
       <Sidebar
         accounts={accounts}
         folders={folders}
@@ -401,9 +418,11 @@ export function App() {
         onAbout={openAbout}
       />
       <Splitter size="sidebarWidth" axis="x" label="Šířka postranního panelu" />
+      </>)}
       <main className="main">
       {view.kind === 'mail' && (
         <div className={`mail-area ${layout.orientation}`}>
+          {!STANDALONE && (<>
           <MessageList
             list={list}
             accounts={accounts}
@@ -435,6 +454,7 @@ export function App() {
           ) : (
             <Splitter size="listHeight" axis="y" label="Výška seznamu zpráv" />
           )}
+          </>)}
           <Reader
             key={activeId ?? 'none'}
             messageId={activeId}
@@ -443,9 +463,10 @@ export function App() {
             folders={folders}
             actions={actions}
             guard={guard}
-            onTag={openTag}
+            onTag={STANDALONE ? () => undefined : openTag}
             onQuickRule={setQuickRule}
             onOpenMessage={openMessage}
+            standalone={!!STANDALONE}
           />
         </div>
       )}
@@ -455,12 +476,14 @@ export function App() {
       {view.kind === 'activity' && <Activity guard={guard} />}
       {view.kind === 'notes' && <Notes guard={guard} onOpen={openMessage} />}
       </main>
-      {chatOpen && <Splitter size="chatWidth" axis="x" direction={-1} label="Šířka chatu" />}
-      <ChatPanel
-        open={chatOpen}
-        onClose={() => setChatOpen(false)}
-        context={activeId ? { messageId: activeId, subject: list.messages.find((m) => m.id === activeId)?.subject } : {}}
-      />
+      {chatOpen && !STANDALONE && <Splitter size="chatWidth" axis="x" direction={-1} label="Šířka chatu" />}
+      {!STANDALONE && (
+        <ChatPanel
+          open={chatOpen}
+          onClose={() => setChatOpen(false)}
+          context={activeId ? { messageId: activeId, subject: list.messages.find((m) => m.id === activeId)?.subject } : {}}
+        />
+      )}
       {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={menuItems(ctx.id)} onClose={closeCtx} />}
       {newFolderFor && (
         <NewFolderDialog
@@ -508,6 +531,44 @@ export function App() {
           </button>
         </div>
       )}
+      <HoverUrl />
+    </div>
+  );
+}
+
+/** Red circle with a white number (32 px), for the taskbar button. */
+function drawBadge(n: number): string {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#e0362c';
+  g.beginPath();
+  g.arc(16, 16, 15, 0, Math.PI * 2);
+  g.fill();
+  const text = n > 99 ? '99+' : String(n);
+  g.fillStyle = '#fff';
+  g.font = `bold ${text.length > 2 ? 13 : text.length > 1 ? 17 : 20}px "Segoe UI", sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, 16, 17);
+  return c.toDataURL('image/png');
+}
+
+/** Address of the link under the mouse, at the bottom left (like a browser's status bubble). */
+function HoverUrl() {
+  const [url, setUrl] = useState('');
+  useEffect(() => onHoverUrl(setUrl), []);
+  if (!url) return null;
+  const mail = /^mailto:/i.test(url);
+  let shown = url;
+  try {
+    shown = mail ? decodeURIComponent(url.slice(7).split('?')[0]!) : decodeURI(url);
+  } catch {
+    /* keep it as it is */
+  }
+  return (
+    <div className="hover-url" aria-hidden>
+      {mail ? `E-mail: ${shown}` : shown}
     </div>
   );
 }

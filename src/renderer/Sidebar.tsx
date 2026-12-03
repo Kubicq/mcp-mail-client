@@ -131,15 +131,15 @@ export function Sidebar(p: {
             <SectionHead id="all" collapsed={collapsed.has('all')} onToggle={toggle} badge={unifiedUnread('inbox')} active={isMail && !p.mailbox.accountId}>
               <span className="acc-name">Všechny účty</span>
             </SectionHead>
-            {!collapsed.has('all') && ['inbox', 'drafts', 'sent', 'archive'].map((use) =>
+            {/* Across accounts only the inbox; the other folders are under each account. */}
+            {!collapsed.has('all') &&
               item(
-                FOLDER_LABEL[use]!,
-                FOLDER_ICON[use]!,
-                isMail && !p.mailbox.accountId && p.mailbox.folder === use,
-                () => p.onMailbox({ folder: use }),
-                use === 'inbox' ? unifiedUnread('inbox') : undefined,
-              ),
-            )}
+                FOLDER_LABEL['inbox']!,
+                FOLDER_ICON['inbox']!,
+                isMail && !p.mailbox.accountId && p.mailbox.folder === 'inbox',
+                () => p.onMailbox({ folder: 'inbox' }),
+                unifiedUnread('inbox'),
+              )}
           </section>
         )}
 

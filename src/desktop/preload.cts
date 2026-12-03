@@ -20,6 +20,12 @@ contextBridge.exposeInMainWorld('emailApp', {
     ipcRenderer.on('app:open-view', h);
     return () => ipcRenderer.removeListener('app:open-view', h);
   },
+  /** Address of the link under the mouse ('' when none). */
+  onHoverUrl: (cb: (url: string) => void) => {
+    const h = (_e: unknown, u: string) => cb(u);
+    ipcRenderer.on('app:hover-url', h);
+    return () => ipcRenderer.removeListener('app:hover-url', h);
+  },
   onChat: (cb: (event: unknown) => void) => {
     const h = (_e: unknown, c: unknown) => cb(c);
     ipcRenderer.on('chat:event', h);
