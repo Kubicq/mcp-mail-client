@@ -218,18 +218,21 @@ export class Store {
     });
   }
 
-  getFolderSyncState(id: number): { uidvalidity: string | null; highestModseq: string | null } {
-    const r = this.db.get('SELECT uidvalidity, highest_modseq FROM folders WHERE id = ?', [id]);
+  /** `seenUid`: highest UID ever downloaded from the folder (also of messages deleted since). */
+  getFolderSyncState(id: number): { uidvalidity: string | null; highestModseq: string | null; seenUid: number } {
+    const r = this.db.get('SELECT uidvalidity, highest_modseq, seen_uid FROM folders WHERE id = ?', [id]);
     return {
       uidvalidity: (r?.['uidvalidity'] as string | null) ?? null,
       highestModseq: (r?.['highest_modseq'] as string | null) ?? null,
+      seenUid: Number(r?.['seen_uid'] ?? 0),
     };
   }
 
-  setFolderSyncState(id: number, s: { uidvalidity: string; highestModseq: string | null }): void {
-    this.db.run('UPDATE folders SET uidvalidity = ?, highest_modseq = ?, last_sync = ? WHERE id = ?', [
+  setFolderSyncState(id: number, s: { uidvalidity: string; highestModseq: string | null; seenUid: number }): void {
+    this.db.run('UPDATE folders SET uidvalidity = ?, highest_modseq = ?, seen_uid = ?, last_sync = ? WHERE id = ?', [
       s.uidvalidity,
       s.highestModseq,
+      s.seenUid,
       new Date().toISOString(),
       id,
     ]);

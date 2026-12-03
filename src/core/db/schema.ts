@@ -270,4 +270,8 @@ export const MIGRATIONS: string[] = [
     updated_at    TEXT NOT NULL
   );
   `,
+  /* v9: highest UID ever downloaded per folder: tells new mail (notify, rules) from older mail filled in later */ `
+  ALTER TABLE folders ADD COLUMN seen_uid INTEGER NOT NULL DEFAULT 0;
+  UPDATE folders SET seen_uid = COALESCE((SELECT MAX(uid) FROM messages WHERE messages.folder_id = folders.id), 0);
+  `,
 ];

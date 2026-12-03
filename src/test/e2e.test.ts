@@ -388,3 +388,38 @@ ${png}
   assert.ok(html.includes('src="CID:missing@x"'), 'an unknown part is left alone');
   assert.equal(await core.htmlWithInlineImages(m), html, 'remembered');
 });
+
+test('mail missing from the "days" window is filled in, without counting as new mail', async () => {
+  await core.createFolder(accountId, 'Okno');
+  const old = new Date(Date.now() - 200 * 86400_000).toUTCString();
+  // SEARCH SINCE looks at the internal date, so the old message is appended with an old one
+  const c = helper();
+  await c.connect();
+  await c.append('Okno', Buffer.from(msg({ id: 'old-1@x.cz', from: 'a@x.cz', subject: 'Stará', body: 'stará', date: old }).replace(/\r?\n/g, '\r\n')), [], new Date(old));
+  await c.logout();
+  await inject(msg({ id: 'new-1@x.cz', from: 'a@x.cz', subject: 'Nová', body: 'nová', date: new Date().toUTCString() }), 'Okno');
+
+  const acc = core.listAccounts().find((a) => a.id === accountId)!;
+  await core.updateAccount(accountId, { settings: { ...acc.settings, initialSyncDays: 30 } });
+  const subjects = () => core.search({ accountId, folder: 'Okno' }).messages.map((m) => m.subject).sort();
+  const added: Change[] = [];
+  const onChange = (ch: Change) => ch.kind === 'message.added' && ch.data['folder'] === 'Okno' && added.push(ch);
+  core.on('change', onChange);
+  try {
+    await core.sync(accountId);
+    const first = subjects();
+    assert.deepEqual(first, ['Nová'], 'only mail from the last 30 days at first');
+    await core.updateAccount(accountId, { settings: { ...acc.settings, initialSyncDays: 0 } });
+    await core.sync(accountId);
+    assert.deepEqual(subjects(), ['Nová', 'Stará'], 'the longer window fills in older mail');
+    assert.ok(added.length >= 1 && added.every((ch) => ch.data['fresh'] === false), 'none of it counts as new mail');
+
+    await inject(msg({ id: 'new-2@x.cz', from: 'a@x.cz', subject: 'Úplně nová', body: 'x', date: new Date().toUTCString() }), 'Okno');
+    await core.sync(accountId);
+    assert.equal(added.at(-1)!.data['fresh'], true, 'mail that arrived since the last sync is new');
+  } finally {
+    core.off('change', onChange);
+    const a2 = core.listAccounts().find((a) => a.id === accountId)!;
+    await core.updateAccount(accountId, { settings: { ...a2.settings, initialSyncDays: 0 } });
+  }
+});

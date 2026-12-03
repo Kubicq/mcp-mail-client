@@ -276,22 +276,25 @@ export class AccountSession {
       if (state.uidvalidity && state.uidvalidity !== uidValidity) {
         this.log(`UIDVALIDITY changed on ${folder.path}, resyncing`);
         this.store.clearFolderMessages(folder.id);
-        state = { uidvalidity: null, highestModseq: null };
+        state = { uidvalidity: null, highestModseq: null, seenUid: 0 };
       }
       const local = this.store.localUids(folder.id);
       const maxUid = this.store.maxUid(folder.id);
+      // Highest UID downloaded so far: anything above it arrived since the last sync (new mail).
+      const seenUid = Math.max(state.seenUid, maxUid);
+      res.initial = !state.uidvalidity && maxUid === 0;
+      let topUid = seenUid;
 
-      // 1) new messages
+      // 1) messages to download: everything in the "how many days" window that is not here yet (so a
+      // longer window, or mail missing for any other reason, is filled in), plus anything newer than
+      // what we have seen, whatever its date.
       let newUids: number[] = [];
       if (mb.exists > 0) {
-        if (!state.uidvalidity && maxUid === 0) {
-          res.initial = true;
-          const days = this.account.settings.initialSyncDays;
-          const q = days > 0 ? { since: new Date(Date.now() - days * 86400_000) } : { all: true };
-          newUids = (await c.search(q, { uid: true })) || [];
-        } else {
-          newUids = ((await c.search({ uid: `${maxUid + 1}:*` }, { uid: true })) || []).filter((u) => u > maxUid);
-        }
+        const days = this.account.settings.initialSyncDays;
+        const q = days > 0 ? { since: new Date(Date.now() - days * 86400_000) } : { all: true };
+        const wanted = new Set((await c.search(q, { uid: true })) || []);
+        if (seenUid > 0) for (const u of (await c.search({ uid: `${seenUid + 1}:*` }, { uid: true })) || []) if (u > seenUid) wanted.add(u);
+        newUids = [...wanted].filter((u) => !local.has(u));
       }
       for (const part of chunk(newUids.sort((a, b) => a - b), HEADER_CHUNK)) {
         const batch: FetchMessageObject[] = [];
@@ -314,8 +317,12 @@ export class AccountSession {
           if (local.has(m.uid)) continue;
           const id = this.store.insertMessage(this.toInsert(folder, m));
           res.added++;
-          res.addedIds.push(id);
-          this.emit('message.added', id, { folder: folder.path, subject: m.envelope?.subject ?? '' });
+          // Only mail that arrived since the last sync counts as new (notifications, rules); the first
+          // import and older mail filled in from the window do not.
+          const fresh = !res.initial && m.uid > seenUid;
+          if (fresh) res.addedIds.push(id);
+          topUid = Math.max(topUid, m.uid);
+          this.emit('message.added', id, { folder: folder.path, subject: m.envelope?.subject ?? '', fresh });
         }
       }
 
@@ -356,6 +363,7 @@ export class AccountSession {
       this.store.setFolderSyncState(folder.id, {
         uidvalidity: uidValidity,
         highestModseq: mb.highestModseq ? String(mb.highestModseq) : null,
+        seenUid: topUid,
       });
       return res;
     } finally {
