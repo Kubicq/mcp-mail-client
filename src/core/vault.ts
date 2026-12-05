@@ -28,6 +28,17 @@ function key(password: string, salt: string): Promise<Buffer> {
 
 export const newSalt = () => randomBytes(16).toString('base64');
 
+const CHECK_SALT = Buffer.from('emailapp-sync-password-check').toString('base64');
+
+/**
+ * A short code of the password (e.g. "7F2-A9C") to compare on two computers' screens: the same code
+ * means the same password. Derived by scrypt like the key, so it is no shortcut for guessing.
+ */
+export async function passwordCode(password: string): Promise<string> {
+  const h = (await key(password, CHECK_SALT)).subarray(0, 3).toString('hex').toUpperCase();
+  return `${h.slice(0, 3)}-${h.slice(3)}`;
+}
+
 export async function seal(value: unknown, password: string, salt: string): Promise<Sealed> {
   const iv = randomBytes(12);
   const c = createCipheriv('aes-256-gcm', await key(password, salt), iv);

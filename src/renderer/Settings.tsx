@@ -693,6 +693,7 @@ function SyncVault({ st, setSt, guard }: { st: SyncSt; setSt: (s: SyncSt) => voi
   const [editing, setEditing] = useState(false);
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
+  const [show, setShow] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const v = st.vault;
@@ -733,6 +734,9 @@ function SyncVault({ st, setSt, guard }: { st: SyncSt; setSt: (s: SyncSt) => voi
           <p className="muted small">
             Tento počítač sdílí své účty včetně serverů a hesel, zašifrované heslem synchronizace (AES-256, klíč ze scrypt). Bez hesla je ve složce nikdo nepřečte.
           </p>
+          <p className="small">
+            Kód hesla: <strong className="mono">{v.passwordCode}</strong> <span className="muted">– na ostatních počítačích musí být stejný.</span>
+          </p>
           <div className="actions wrap left">
             <button disabled={busy} onClick={() => setEditing(true)}>
               Změnit heslo…
@@ -752,13 +756,17 @@ function SyncVault({ st, setSt, guard }: { st: SyncSt; setSt: (s: SyncSt) => voi
           <div className="grid2">
             <label className="field">
               <span>Heslo synchronizace</span>
-              <input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
+              <input type={show ? 'text' : 'password'} autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
             </label>
             <label className="field">
               <span>Znovu</span>
-              <input type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
+              <input type={show ? 'text' : 'password'} autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
             </label>
           </div>
+          <label className="check">
+            <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Zobrazit heslo
+          </label>
+          <p className="hint">Pozor na rozložení klávesnice: česká a anglická mají prohozené Y a Z a jinak čísla a znaky v horní řadě.</p>
           <div className="actions wrap left">
             <button className="primary" disabled={busy || pw.length < 8 || pw !== pw2} onClick={() => void savePassword(pw, 'Heslo nastaveno, účty se sdílí zašifrované')}>
               {pw && pw.length < 8 ? 'Aspoň 8 znaků' : pw2 && pw !== pw2 ? 'Hesla se liší' : 'Nastavit heslo'}
@@ -774,7 +782,9 @@ function SyncVault({ st, setSt, guard }: { st: SyncSt; setSt: (s: SyncSt) => voi
       {v.locked.length > 0 && (
         <p className="hint">
           Účty z {v.locked.length === 1 ? 'počítače' : 'počítačů'} <strong>{v.locked.join(', ')}</strong> nejdou otevřít –{' '}
-          {v.password ? 'heslo synchronizace je tam jiné.' : 'nastav tu stejné heslo synchronizace jako tam.'}
+          {v.password
+            ? `heslo synchronizace je tam jiné. Porovnej kód hesla (tady ${v.passwordCode}) a nastav heslo znovu tam, kde se liší.`
+            : 'nastav tu stejné heslo synchronizace jako tam.'}
         </p>
       )}
       {v.offered.length > 0 && (

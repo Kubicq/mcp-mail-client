@@ -9,7 +9,7 @@ import type { AnnotationData } from './ai-store.js';
 import type { RemoteImageEntry } from './remote-images.js';
 import type { SharedAvatar } from './avatars.js';
 import type { AccountSettings, AiPolicy, ServerConfig } from './types.js';
-import { newSalt, open, seal, type Sealed } from './vault.js';
+import { newSalt, open, passwordCode, seal, type Sealed } from './vault.js';
 
 /**
  * Sharing guidelines, rules and the AI settings of accounts between computers through an ordinary
@@ -138,6 +138,8 @@ export interface SyncStatus {
   vault: {
     /** A sync password is set on this computer. */
     password: boolean;
+    /** Short code of that password: the same code on two computers = the same password. */
+    passwordCode: string | null;
     /** Accounts of the other computers that are not here yet. */
     offered: OfferedAccount[];
     /** Computers whose accounts cannot be opened (no password here, or a different one). */
@@ -170,6 +172,7 @@ export class SyncService {
   private status: Omit<SyncStatus, 'settings' | 'vault'> = { lastSyncAt: null, lastError: null, lastChanges: [], devices: [] };
   /** The sync password (undefined = not read from the secret store yet). */
   private pw: string | null | undefined;
+  private pwCode: string | null = null;
   private offers = new Map<string, { account: VaultAccount; deviceName: string }>();
   private locked: string[] = [];
   /** The last vault written, reused while its content stays the same (a new IV would rewrite the file). */
@@ -226,12 +229,15 @@ export class SyncService {
     const offered = [...this.offers.values()]
       .filter(({ account }) => !this.accountIdOf(account.email))
       .map(({ account, deviceName }) => ({ email: account.email, name: account.name, imapHost: account.imap.host, deviceName }));
-    return { settings: this.settings(), ...this.status, vault: { password: !!this.pw, offered, locked: this.locked } };
+    return { settings: this.settings(), ...this.status, vault: { password: !!this.pw, passwordCode: this.pw ? this.pwCode : null, offered, locked: this.locked } };
   }
 
   /** Read the sync password from the secret store (once). */
   async loadPassword(): Promise<string | null> {
-    if (this.pw === undefined) this.pw = (await this.core.getSecret(PASSWORD).catch(() => undefined)) ?? null;
+    if (this.pw === undefined) {
+      this.pw = (await this.core.getSecret(PASSWORD).catch(() => undefined)) ?? null;
+      this.pwCode = this.pw ? await passwordCode(this.pw) : null;
+    }
     return this.pw;
   }
 
@@ -244,6 +250,7 @@ export class SyncService {
     if (pw && pw.length < 8) throw new Error('Heslo musí mít aspoň 8 znaků');
     await this.core.setSecret(PASSWORD, pw);
     this.pw = pw;
+    this.pwCode = pw ? await passwordCode(pw) : null;
     this.ownVault = null;
     this.lastWritten = '';
     this.offers.clear();

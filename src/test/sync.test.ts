@@ -257,7 +257,7 @@ test('accounts travel sealed with the sync password; the other computer adds onl
   const raw = () => readdirSync(join(shared, SYNC_DIR)).map((f) => readFileSync(join(shared, SYNC_DIR, f), 'utf8')).join('\n');
   assert.equal(raw().includes('tajne-imap'), false);
   await b.sync.syncNow();
-  assert.deepEqual(b.sync.getStatus().vault, { password: false, offered: [], locked: [] });
+  assert.deepEqual(b.sync.getStatus().vault, { password: false, passwordCode: null, offered: [], locked: [] });
 
   await a.sync.setPassword('spravne-heslo');
   assert.equal(raw().includes('tajne-imap'), false, 'sealed, not in plain text');
@@ -267,10 +267,13 @@ test('accounts travel sealed with the sync password; the other computer adds onl
 
   await b.sync.setPassword('spatne-heslo');
   assert.deepEqual(b.sync.getStatus().vault.locked, ['notebook'], 'wrong password: locked');
+  assert.notEqual(b.sync.getStatus().vault.passwordCode, a.sync.getStatus().vault.passwordCode, 'different code for a different password');
   assert.deepEqual(b.sync.getStatus().vault.offered, []);
 
   await b.sync.setPassword('spravne-heslo');
   const st = b.sync.getStatus().vault;
+  assert.match(st.passwordCode ?? '', /^[0-9A-F]{3}-[0-9A-F]{3}$/);
+  assert.equal(st.passwordCode, a.sync.getStatus().vault.passwordCode, 'same password, same code');
   assert.deepEqual(st.locked, []);
   assert.deepEqual(st.offered.map((o) => [o.email, o.deviceName]).sort(), [['jakub@firma.cz', 'notebook'], ['soukrome@seznam.cz', 'notebook']]);
 
