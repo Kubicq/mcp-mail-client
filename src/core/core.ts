@@ -294,6 +294,21 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     this.emit('change', this.store.recordChange('account.updated', id, id, { sync: true }));
   }
 
+  /** The account's passwords (for handing it over to the user's other computers, sealed). */
+  async accountPasswords(id: string): Promise<{ imap: string; smtp: string }> {
+    const imap = (await this.secrets.get(secretKey(id, 'imap'))) ?? '';
+    return { imap, smtp: (await this.secrets.get(secretKey(id, 'smtp'))) ?? imap };
+  }
+
+  /** App-level secrets (e.g. the sync password), kept in the same protected store as passwords. */
+  getSecret(key: string): Promise<string | undefined> {
+    return this.secrets.get(`app:${key}`);
+  }
+  async setSecret(key: string, value: string | null): Promise<void> {
+    if (value) await this.secrets.set(`app:${key}`, value);
+    else await this.secrets.delete(`app:${key}`);
+  }
+
   async removeAccount(id: string): Promise<void> {
     this.getAccount(id);
     await this.sessions.get(id)?.close();

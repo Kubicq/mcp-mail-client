@@ -57,7 +57,12 @@ vyber stejné místo.
 - Sdílí se **pokyny pro AI**, **pravidla pošty**, **poznámky a úkoly**, **povolené obrázky z internetu**
   (u zprávy i odesílatele), **vlastní obrázky odesílatelů** a u účtů **oprávnění AI, podpisy, formát zpráv a mazání koše**.
   Účty se párují podle e-mailové adresy, takže je na každém počítači přidej se stejnou adresou.
-- **Nesdílí se** hesla, nastavení serverů, kolik dní stahovat, pošta (ta je na serveru), deník akcí, vzhled ani rozložení.
+- **Celé účty i s hesly a servery** se přenesou, když v části **Účty mezi počítači** nastavíš **heslo synchronizace**
+  (aspoň 8 znaků, na všech počítačích stejné). Účty se do složky zapíšou jen zašifrované tímto heslem
+  (AES-256, klíč ze scrypt); bez hesla je nikdo nepřečte. Na druhém počítači se pak ukáže seznam účtů, které tam
+  chybí: zaškrtni ty, o které máš zájem, a dej **Přidat vybrané**. Když je heslo jinde jiné, aplikace napíše,
+  ze kterého počítače účty nejdou otevřít. **Přestat sdílet účty** je ze složky zase odebere.
+- Bez hesla synchronizace **se nesdílí** hesla ani nastavení serverů; nikdy se nesdílí kolik dní stahovat, pošta (ta je na serveru), deník akcí, vzhled ani rozložení.
 - Změna se na ostatní počítače dostane do minuty (podle toho, jak rychle složku přenáší disk nebo Google Disk).
   Když se tatáž věc změní na dvou počítačích, platí novější změna. Smazání se přenáší taky; každou verzi
   najdeš v **Historii** pravidla nebo pokynu (autor „synchronizace (jméno počítače)“).

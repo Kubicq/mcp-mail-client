@@ -8,6 +8,8 @@ import type { Row } from './db/database.js';
 import type { AnnotationData } from './ai-store.js';
 import type { RemoteImageEntry } from './remote-images.js';
 import type { SharedAvatar } from './avatars.js';
+import type { AccountSettings, AiPolicy, ServerConfig } from './types.js';
+import { newSalt, open, seal, type Sealed } from './vault.js';
 
 /**
  * Sharing guidelines, rules and the AI settings of accounts between computers through an ordinary
@@ -17,7 +19,9 @@ import type { SharedAvatar } from './avatars.js';
  * has, and reads the files of the others. Two computers therefore never write the same file, which
  * keeps file-syncing services from producing conflict copies. Per item the newest change wins
  * (guidelines and rules by their uid, account settings by e-mail address); deletions travel as
- * tombstones. Passwords and server settings are never written there.
+ * tombstones. Passwords and server settings are written only when the user sets a sync password, and
+ * then only sealed with it (the "vault"); other computers with the same password offer those accounts
+ * and the user picks which ones to add.
  */
 
 export const SYNC_DIR = 'emailApp-sync';
@@ -30,7 +34,33 @@ export interface SyncSettings {
   folder: string | null;
   deviceId: string;
   deviceName: string;
+  /** Salt of this computer's vault key (scrypt). */
+  vaultSalt?: string;
 }
+
+/** A whole account as it travels in the vault: servers and passwords included. */
+export interface VaultAccount {
+  email: string;
+  name: string;
+  displayName: string;
+  imap: ServerConfig;
+  smtp: ServerConfig;
+  imapPassword: string;
+  smtpPassword: string;
+  signature: string;
+  settings: AccountSettings;
+  aiPolicy: AiPolicy;
+}
+
+/** An account another computer shares that this one does not have yet. */
+export interface OfferedAccount {
+  email: string;
+  name: string;
+  imapHost: string;
+  deviceName: string;
+}
+
+const PASSWORD = 'sync-password';
 
 interface SharedGuideline {
   uid: string;
@@ -87,6 +117,8 @@ interface DeviceFile {
   remoteImages?: RemoteImageEntry[];
   /** Pictures the user set for senders (automatically found logos are not shared). */
   avatars?: SharedAvatar[];
+  /** Whole accounts sealed with the sync password (absent without one). */
+  vault?: Sealed;
 }
 
 export interface SyncDevice {
@@ -103,6 +135,14 @@ export interface SyncStatus {
   lastChanges: string[];
   /** Other computers that write to the folder. */
   devices: SyncDevice[];
+  vault: {
+    /** A sync password is set on this computer. */
+    password: boolean;
+    /** Accounts of the other computers that are not here yet. */
+    offered: OfferedAccount[];
+    /** Computers whose accounts cannot be opened (no password here, or a different one). */
+    locked: string[];
+  };
 }
 
 export interface SyncResult {
@@ -127,7 +167,13 @@ export class SyncService {
   private again = false;
   private seen = '';
   private lastWritten = '';
-  private status: Omit<SyncStatus, 'settings'> = { lastSyncAt: null, lastError: null, lastChanges: [], devices: [] };
+  private status: Omit<SyncStatus, 'settings' | 'vault'> = { lastSyncAt: null, lastError: null, lastChanges: [], devices: [] };
+  /** The sync password (undefined = not read from the secret store yet). */
+  private pw: string | null | undefined;
+  private offers = new Map<string, { account: VaultAccount; deviceName: string }>();
+  private locked: string[] = [];
+  /** The last vault written, reused while its content stays the same (a new IV would rewrite the file). */
+  private ownVault: { plain: string; pw: string; box: Sealed } | null = null;
   private onChange = (c: { kind: string; data?: Record<string, unknown> }) => {
     // Local edits of guidelines, rules or account settings: share them soon. Our own imports also
     // land here; the next run then finds nothing new and writes nothing.
@@ -153,7 +199,7 @@ export class SyncService {
       s = { folder: null, deviceName: hostname(), ...s, deviceId: randomBytes(6).toString('hex') };
       this.save(s as SyncSettings);
     }
-    return { folder: s.folder ?? null, deviceId: s.deviceId!, deviceName: s.deviceName || hostname() };
+    return { folder: s.folder ?? null, deviceId: s.deviceId!, deviceName: s.deviceName || hostname(), ...(s.vaultSalt ? { vaultSalt: s.vaultSalt } : {}) };
   }
 
   private save(s: SyncSettings) {
@@ -177,7 +223,62 @@ export class SyncService {
   }
 
   getStatus(): SyncStatus {
-    return { settings: this.settings(), ...this.status };
+    const offered = [...this.offers.values()]
+      .filter(({ account }) => !this.accountIdOf(account.email))
+      .map(({ account, deviceName }) => ({ email: account.email, name: account.name, imapHost: account.imap.host, deviceName }));
+    return { settings: this.settings(), ...this.status, vault: { password: !!this.pw, offered, locked: this.locked } };
+  }
+
+  /** Read the sync password from the secret store (once). */
+  async loadPassword(): Promise<string | null> {
+    if (this.pw === undefined) this.pw = (await this.core.getSecret(PASSWORD).catch(() => undefined)) ?? null;
+    return this.pw;
+  }
+
+  /**
+   * Set (or with null remove) the sync password. With one, this computer shares its accounts with
+   * servers and passwords, sealed; the same password on the other computers opens them.
+   */
+  async setPassword(password: string | null): Promise<SyncStatus> {
+    const pw = password?.trim() ? password : null;
+    if (pw && pw.length < 8) throw new Error('Heslo musí mít aspoň 8 znaků');
+    await this.core.setSecret(PASSWORD, pw);
+    this.pw = pw;
+    this.ownVault = null;
+    this.lastWritten = '';
+    this.offers.clear();
+    this.locked = [];
+    if (this.settings().folder) await this.syncNow();
+    return this.getStatus();
+  }
+
+  /** Add the chosen accounts offered by the other computers (servers, passwords and settings as they are there). */
+  async addSharedAccounts(emails: string[]): Promise<{ added: { id: string; email: string }[]; failed: { email: string; error: string }[] }> {
+    const added: { id: string; email: string }[] = [];
+    const failed: { email: string; error: string }[] = [];
+    for (const email of emails) {
+      const o = this.offers.get(email.toLowerCase());
+      if (!o) {
+        failed.push({ email, error: 'Účet už není nabízen, synchronizujte znovu' });
+        continue;
+      }
+      if (this.accountIdOf(email)) {
+        failed.push({ email, error: 'Účet už tu je' });
+        continue;
+      }
+      const a = o.account;
+      try {
+        const r = await this.core.addAccount(
+          { email: a.email, name: a.name, displayName: a.displayName, imap: a.imap, smtp: a.smtp, imapPassword: a.imapPassword, smtpPassword: a.smtpPassword, signature: a.signature, settings: a.settings, aiPolicy: a.aiPolicy },
+          { skipVerify: true },
+        );
+        added.push({ id: r.id, email: r.email });
+        this.offers.delete(email.toLowerCase());
+      } catch (e) {
+        failed.push({ email, error: (e as Error).message });
+      }
+    }
+    return { added, failed };
   }
 
   // ------------------------------------------------------------ lifecycle
@@ -247,10 +348,10 @@ export class SyncService {
       // before the assignment below, leaving a stale promise behind.
       await Promise.resolve();
       try {
-        let r = this.run();
+        let r = await this.run();
         while (this.again) {
           this.again = false;
-          const n = this.run();
+          const n = await this.run();
           r = { changed: [...r.changed, ...n.changed], wrote: r.wrote || n.wrote, devices: n.devices };
         }
         return r;
@@ -263,7 +364,7 @@ export class SyncService {
 
   // ------------------------------------------------------------ the run
 
-  private run(): SyncResult {
+  private async run(): Promise<SyncResult> {
     const dir = this.dir();
     if (!dir) return { changed: [], wrote: false, devices: [] };
     try {
@@ -271,7 +372,8 @@ export class SyncService {
       this.seen = this.fingerprint(dir);
       const others = this.readOthers(dir);
       const changed = this.merge(others);
-      const wrote = this.writeOwn(dir);
+      await this.openVaults(others);
+      const wrote = await this.writeOwn(dir);
       const devices = others.map((d) => ({ deviceId: d.deviceId, deviceName: d.deviceName, writtenAt: d.writtenAt }));
       this.status = { lastSyncAt: new Date().toISOString(), lastError: null, lastChanges: changed.length ? changed : this.status.lastChanges, devices };
       if (changed.length) {
@@ -359,9 +461,53 @@ export class SyncService {
     };
   }
 
+  /** Open the other computers' vaults: accounts missing here become offers. */
+  private async openVaults(others: DeviceFile[]): Promise<void> {
+    const pw = await this.loadPassword();
+    const offers = new Map<string, { account: VaultAccount; deviceName: string; writtenAt: string }>();
+    const locked: string[] = [];
+    for (const d of others) {
+      if (!d.vault) continue;
+      const v = pw ? await open<{ accounts: VaultAccount[] }>(d.vault, pw) : null;
+      if (!v) {
+        locked.push(d.deviceName);
+        continue;
+      }
+      for (const a of v.accounts ?? []) {
+        const email = a.email.toLowerCase();
+        if (this.accountIdOf(email)) continue;
+        const cur = offers.get(email);
+        if (!cur || d.writtenAt > cur.writtenAt) offers.set(email, { account: a, deviceName: d.deviceName, writtenAt: d.writtenAt });
+      }
+    }
+    this.offers = new Map([...offers].map(([k, { account, deviceName }]) => [k, { account, deviceName }]));
+    this.locked = locked;
+  }
+
+  /** This computer's accounts sealed with the sync password; undefined without one. */
+  private async vault(): Promise<Sealed | undefined> {
+    const pw = await this.loadPassword();
+    if (!pw) return undefined;
+    const accounts: VaultAccount[] = [];
+    for (const a of this.core.listAccounts()) {
+      const p = await this.core.accountPasswords(a.id);
+      accounts.push({ email: a.email.toLowerCase(), name: a.name, displayName: a.displayName, imap: a.imap, smtp: a.smtp, imapPassword: p.imap, smtpPassword: p.smtp, signature: a.signature, settings: a.settings, aiPolicy: a.aiPolicy });
+    }
+    const plain = JSON.stringify({ accounts });
+    if (this.ownVault && this.ownVault.plain === plain && this.ownVault.pw === pw) return this.ownVault.box;
+    let s = this.settings();
+    if (!s.vaultSalt) {
+      s = { ...s, vaultSalt: newSalt() };
+      this.save(s);
+    }
+    const box = await seal({ accounts }, pw, s.vaultSalt!);
+    this.ownVault = { plain, pw, box };
+    return box;
+  }
+
   /** Write this computer's file when its content changed (atomically: temp file, then rename). */
-  private writeOwn(dir: string): boolean {
-    const snap = this.snapshot();
+  private async writeOwn(dir: string): Promise<boolean> {
+    const snap = { ...this.snapshot(), vault: await this.vault() };
     const body = JSON.stringify({ ...snap, writtenAt: '' });
     const file = join(dir, `${snap.deviceId}.json`);
     if (body === this.lastWritten && existsSync(file)) return false;

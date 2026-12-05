@@ -257,7 +257,19 @@ export function createApi(
       return out;
     },
     // synchronization with the user's other computers (a shared folder)
-    syncStatus: () => ctx.sync.getStatus(),
+    syncStatus: async () => {
+      await ctx.sync.loadPassword();
+      return ctx.sync.getStatus();
+    },
+    /** Sync password: with it, accounts (servers and passwords included) travel sealed. null = remove. */
+    syncSetPassword: (password: string | null) => ctx.sync.setPassword(password),
+    /** Add the chosen accounts that another computer shares. */
+    syncAddAccounts: async (emails: string[]) => {
+      const r = await ctx.sync.addSharedAccounts(emails);
+      for (const a of r.added) core.sync(a.id).catch(() => undefined);
+      if (r.added.length) core.startSync();
+      return { ...r, status: ctx.sync.getStatus() };
+    },
     syncConfigure: (patch: { folder?: string | null; deviceName?: string }) => ctx.sync.configure(patch),
     syncNow: async () => {
       const r = await ctx.sync.syncNow();

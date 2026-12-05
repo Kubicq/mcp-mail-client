@@ -1,7 +1,7 @@
 /** Synchronization of guidelines, rules and shared account settings between computers via a folder. */
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EmailCore, DEFAULT_SETTINGS, DEFAULT_AI_POLICY } from '../core/core.js';
@@ -245,4 +245,44 @@ test('own sender pictures travel between computers; a removal too', async () => 
   await a.sync.syncNow();
   assert.equal(a.core.avatars.forAddresses(['jana@firma.cz'])['jana@firma.cz'], null, 'removed on A too');
   assert.deepEqual((await b.sync.syncNow()).changed, [], 'nothing bounces');
+});
+
+test('accounts travel sealed with the sync password; the other computer adds only the ones picked', async () => {
+  const a = await computer('notebook', ['jakub@firma.cz', 'soukrome@seznam.cz']);
+  const b = await computer('kancelar', []);
+  await a.core.updateAccount(a.acc('jakub@firma.cz'), { imapPassword: 'tajne-imap', smtpPassword: 'tajne-smtp', signature: 'Jakub' });
+
+  // Without a password nothing about servers or passwords reaches the folder.
+  await a.sync.syncNow();
+  const raw = () => readdirSync(join(shared, SYNC_DIR)).map((f) => readFileSync(join(shared, SYNC_DIR, f), 'utf8')).join('\n');
+  assert.equal(raw().includes('tajne-imap'), false);
+  await b.sync.syncNow();
+  assert.deepEqual(b.sync.getStatus().vault, { password: false, offered: [], locked: [] });
+
+  await a.sync.setPassword('spravne-heslo');
+  assert.equal(raw().includes('tajne-imap'), false, 'sealed, not in plain text');
+  assert.equal(raw().includes('x:993') || raw().includes('"host"'), false, 'servers sealed too');
+  await b.sync.syncNow();
+  assert.deepEqual(b.sync.getStatus().vault.locked, ['notebook'], 'no password here: locked');
+
+  await b.sync.setPassword('spatne-heslo');
+  assert.deepEqual(b.sync.getStatus().vault.locked, ['notebook'], 'wrong password: locked');
+  assert.deepEqual(b.sync.getStatus().vault.offered, []);
+
+  await b.sync.setPassword('spravne-heslo');
+  const st = b.sync.getStatus().vault;
+  assert.deepEqual(st.locked, []);
+  assert.deepEqual(st.offered.map((o) => [o.email, o.deviceName]).sort(), [['jakub@firma.cz', 'notebook'], ['soukrome@seznam.cz', 'notebook']]);
+
+  const r = await b.sync.addSharedAccounts(['jakub@firma.cz']);
+  assert.deepEqual(r.failed, []);
+  assert.deepEqual(b.core.listAccounts().map((x) => x.email), ['jakub@firma.cz'], 'only the picked one');
+  const id = b.acc('jakub@firma.cz');
+  assert.deepEqual(await b.core.accountPasswords(id), { imap: 'tajne-imap', smtp: 'tajne-smtp' });
+  assert.equal(b.core.getAccount(id).imap.host, 'x');
+  assert.equal(b.core.getAccount(id).signature, 'Jakub');
+  assert.deepEqual(b.sync.getStatus().vault.offered.map((o) => o.email), ['soukrome@seznam.cz'], 'the other one stays on offer');
+
+  // The vault is rewritten only when something in it changes.
+  assert.equal((await a.sync.syncNow()).wrote, false);
 });

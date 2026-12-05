@@ -612,8 +612,8 @@ function SyncCard({ guard }: { guard: Guard }) {
       <h2>Synchronizace mezi počítači</h2>
       <p className="hint">
         Pokyny pro AI, pravidla pošty a sdílená nastavení účtů (oprávnění AI, podpisy, formát zpráv, mazání koše) se přes společnou složku přenášejí na tvoje
-        další počítače s touto aplikací. Účty se párují podle e-mailové adresy; hesla ani nastavení serverů se nesdílí. Každý počítač zapisuje jen do svého
-        souboru, takže to funguje i přes Google Disk.
+        další počítače s touto aplikací. Účty se párují podle e-mailové adresy. Celé účty i s hesly a servery se sdílí jen zašifrované heslem synchronizace
+        (níže). Každý počítač zapisuje jen do svého souboru, takže to funguje i přes Google Disk.
       </p>
       <label className="field">
         <span>Jméno tohoto počítače</span>
@@ -645,6 +645,7 @@ function SyncCard({ guard }: { guard: Guard }) {
           ) : (
             <p className="muted small">Zatím žádný. Na dalším počítači zapni synchronizaci se stejnou složkou.</p>
           )}
+          <SyncVault st={st} setSt={setSt} guard={guard} />
           <div className="actions wrap">
             <button
               disabled={busy}
@@ -682,6 +683,121 @@ function SyncCard({ guard }: { guard: Guard }) {
         </>
       )}
     </div>
+  );
+}
+
+type SyncSt = Awaited<ReturnType<typeof api.syncStatus>>;
+
+/** Whole accounts (servers, passwords) between computers, sealed with the sync password; the user picks which to add. */
+function SyncVault({ st, setSt, guard }: { st: SyncSt; setSt: (s: SyncSt) => void; guard: Guard }) {
+  const [editing, setEditing] = useState(false);
+  const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const v = st.vault;
+
+  const savePassword = async (password: string | null, ok: string) => {
+    setBusy(true);
+    const r = await guard(api.syncSetPassword(password), ok);
+    setBusy(false);
+    if (r) {
+      setSt(r);
+      setEditing(false);
+      setPw('');
+      setPw2('');
+    }
+  };
+  const add = async () => {
+    setBusy(true);
+    const r = await guard(api.syncAddAccounts([...picked]));
+    setBusy(false);
+    if (!r) return;
+    setSt(r.status);
+    setPicked(new Set());
+    if (r.failed.length) alert(['Nepodařilo se přidat:', ...r.failed.map((f) => `${f.email}: ${f.error}`)].join('\n'));
+  };
+  const toggle = (email: string) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(email)) n.delete(email);
+      else n.add(email);
+      return n;
+    });
+
+  return (
+    <>
+      <h3>Účty mezi počítači</h3>
+      {v.password && !editing ? (
+        <>
+          <p className="muted small">
+            Tento počítač sdílí své účty včetně serverů a hesel, zašifrované heslem synchronizace (AES-256, klíč ze scrypt). Bez hesla je ve složce nikdo nepřečte.
+          </p>
+          <div className="actions wrap left">
+            <button disabled={busy} onClick={() => setEditing(true)}>
+              Změnit heslo…
+            </button>
+            <button className="danger" disabled={busy} onClick={() => confirm('Přestat sdílet účty? Zašifrované účty tohoto počítače zmizí ze sdílené složky; přidané účty na ostatních počítačích zůstanou.') && void savePassword(null, 'Účty se už nesdílí')}>
+              Přestat sdílet účty
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="muted small">
+            {v.password
+              ? 'Nové heslo nastav stejně i na ostatních počítačích.'
+              : 'Nastav heslo synchronizace (stejné na všech počítačích) a účty se i s hesly a servery zašifrovaně přenesou. Na druhém počítači si vybereš, které přidat.'}
+          </p>
+          <div className="grid2">
+            <label className="field">
+              <span>Heslo synchronizace</span>
+              <input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Znovu</span>
+              <input type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
+            </label>
+          </div>
+          <div className="actions wrap left">
+            <button className="primary" disabled={busy || pw.length < 8 || pw !== pw2} onClick={() => void savePassword(pw, 'Heslo nastaveno, účty se sdílí zašifrované')}>
+              {pw && pw.length < 8 ? 'Aspoň 8 znaků' : pw2 && pw !== pw2 ? 'Hesla se liší' : 'Nastavit heslo'}
+            </button>
+            {editing && (
+              <button disabled={busy} onClick={() => setEditing(false)}>
+                Zrušit
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {v.locked.length > 0 && (
+        <p className="hint">
+          Účty z {v.locked.length === 1 ? 'počítače' : 'počítačů'} <strong>{v.locked.join(', ')}</strong> nejdou otevřít –{' '}
+          {v.password ? 'heslo synchronizace je tam jiné.' : 'nastav tu stejné heslo synchronizace jako tam.'}
+        </p>
+      )}
+      {v.offered.length > 0 && (
+        <>
+          <p className="muted small">Na ostatních počítačích jsou účty, které tu nemáš. Vyber, které chceš přidat:</p>
+          <ul className="sync-devices">
+            {v.offered.map((o) => (
+              <li key={o.email}>
+                <label>
+                  <input type="checkbox" checked={picked.has(o.email)} onChange={() => toggle(o.email)} /> <strong>{o.email}</strong>
+                  {o.name !== o.email && <> ({o.name})</>} <span className="muted small">{o.imapHost} · z počítače {o.deviceName}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="actions wrap left">
+            <button className="primary" disabled={busy || picked.size === 0} onClick={() => void add()}>
+              {busy ? 'Přidávám…' : picked.size ? `Přidat vybrané (${picked.size})` : 'Přidat vybrané'}
+            </button>
+          </div>
+        </>
+      )}
+    </>
   );
 }
 
