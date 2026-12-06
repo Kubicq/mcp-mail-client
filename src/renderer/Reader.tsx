@@ -373,6 +373,8 @@ export function Reader(p: {
   const htmlOn = showHtml ?? account?.settings.messageFormat !== 'text';
   const hasRemote = !!m.html && /<img[^>]+src=["']?https?:/i.test(m.html);
   const others = thread.filter((t) => t.id !== m.id);
+  const hasNote = !!(m.annotations.thread ?? m.annotations.message);
+  const foreignSender = !!m.from && !p.accounts.some((a) => a.email === m.from!.address.toLowerCase());
 
   return (
     <section className={`reader ${accountHues(p.accounts).has(m.accountId) ? 'acc-tint' : ''}`} style={accountTint(accountHues(p.accounts), m.accountId)}>
@@ -436,18 +438,22 @@ export function Reader(p: {
       </div>
 
       <div className="reader-scroll">
-        <h1 className="subject">{m.subject || '(bez předmětu)'}</h1>
-        {visibleTags(m.flags.keywords).length > 0 && (
-          <div className="row-tags">
-            {visibleTags(m.flags.keywords).map((k) => (
-              <Tag key={k} name={k} onOpen={p.onTag} />
-            ))}
-          </div>
-        )}
+        <div className="subject-row">
+          <h1 className="subject">{m.subject || '(bez předmětu)'}</h1>
+          {visibleTags(m.flags.keywords).length > 0 && (
+            <div className="row-tags">
+              {visibleTags(m.flags.keywords).map((k) => (
+                <Tag key={k} name={k} onOpen={p.onTag} />
+              ))}
+            </div>
+          )}
+          {/* No note yet: just the "+ Poznámka" link at the end of the subject line (the form opens below it). */}
+          {!hasNote && <AnnotationCard key={`${m.id}-${rev}`} m={m} guard={p.guard} onSaved={() => setRev((r) => r + 1)} />}
+        </div>
 
         {others.length > 0 && <Thread key={m.id} thread={thread} currentId={m.id} guard={p.guard} darkMail={darkMail} onOpen={p.onOpenMessage} />}
 
-        <AnnotationCard key={`${m.id}-${rev}`} m={m} guard={p.guard} onSaved={() => setRev((r) => r + 1)} />
+        {hasNote && <AnnotationCard key={`${m.id}-${rev}`} m={m} guard={p.guard} onSaved={() => setRev((r) => r + 1)} />}
 
         <div className="msg-head">
           <SenderAvatar address={m.from?.address} name={who(m.from)} guard={p.guard} />
@@ -466,46 +472,50 @@ export function Reader(p: {
           </div>
         </div>
 
-        {m.from && !p.accounts.some((a) => a.email === m.from!.address.toLowerCase()) && (
-          <div className="rule-bar">
-            <span className="muted small">Vše od odesílatele:</span>
-            <button className="chip" onClick={() => p.onQuickRule({ from: m.from!, accountId: m.accountId, scope: 'address', action: 'move', mode: 'once' })} title="Přesunout, smazat nebo označit všechny zprávy od této adresy">
-              od {m.from.address}…
-            </button>
-            <button className="chip" onClick={() => p.onQuickRule({ from: m.from!, accountId: m.accountId, scope: 'domain', action: 'move', mode: 'once' })} title="Přesunout, smazat nebo označit všechny zprávy z této domény">
-              z {domainOf(m.from.address)}…
-            </button>
-            <button className="chip" onClick={() => p.onQuickRule({ from: m.from!, accountId: m.accountId, scope: 'address', action: 'move', mode: 'rule' })} title="Automaticky pro novou poštu">
-              + pravidlo
-            </button>
+        {(m.html || foreignSender) && (
+          <div className="msg-bar">
+            {m.html && (
+              <>
+                <span className="seg" role="group" aria-label="Formát zprávy">
+                  <button className={`chip ${htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(true)} aria-pressed={htmlOn} title="Zobrazit zprávu tak, jak ji odesílatel navrhl">
+                    HTML
+                  </button>
+                  <button className={`chip ${!htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(false)} aria-pressed={!htmlOn} title="Zobrazit jen prostý text">
+                    Text
+                  </button>
+                </span>
+                {htmlOn && appDark && (
+                  <span className="seg" role="group" aria-label="Barvy e-mailu">
+                    <button className={`chip ${darkMail ? 'on' : ''}`} onClick={() => setDarkMail(true)} aria-pressed={darkMail} title="Překreslit e-mail do tmavých barev">
+                      ☾ Tmavé
+                    </button>
+                    <button className={`chip ${!darkMail ? 'on' : ''}`} onClick={() => setDarkMail(false)} aria-pressed={!darkMail} title="Zobrazit e-mail v barvách, jak ho odesílatel poslal">
+                      ☀ Původní
+                    </button>
+                  </span>
+                )}
+                {htmlOn && hasRemote && <RemoteImagesNote m={m} shown={allowRemote} onShow={setAllowRemote} onChanged={(r) => setM({ ...m, remoteImages: r })} guard={p.guard} />}
+              </>
+            )}
+            {foreignSender && (
+              <span className="rule-bar">
+                <span className="muted small">Vše od:</span>
+                <button className="chip" onClick={() => p.onQuickRule({ from: m.from!, accountId: m.accountId, scope: 'address', action: 'move', mode: 'once' })} title="Přesunout, smazat nebo označit všechny zprávy od této adresy">
+                  od {m.from!.address}…
+                </button>
+                <button className="chip" onClick={() => p.onQuickRule({ from: m.from!, accountId: m.accountId, scope: 'domain', action: 'move', mode: 'once' })} title="Přesunout, smazat nebo označit všechny zprávy z této domény">
+                  z {domainOf(m.from!.address)}…
+                </button>
+                <button className="chip" onClick={() => p.onQuickRule({ from: m.from!, accountId: m.accountId, scope: 'address', action: 'move', mode: 'rule' })} title="Automaticky pro novou poštu">
+                  + pravidlo
+                </button>
+              </span>
+            )}
           </div>
         )}
 
         <Attachments files={m.attachments.filter((a) => !a.inline)} guard={p.guard} />
 
-        {m.html && (
-          <div className="body-switch">
-            <span className="seg" role="group" aria-label="Formát zprávy">
-              <button className={`chip ${htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(true)} aria-pressed={htmlOn} title="Zobrazit zprávu tak, jak ji odesílatel navrhl">
-                HTML
-              </button>
-              <button className={`chip ${!htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(false)} aria-pressed={!htmlOn} title="Zobrazit jen prostý text">
-                Text
-              </button>
-            </span>
-            {htmlOn && appDark && (
-              <span className="seg" role="group" aria-label="Barvy e-mailu">
-                <button className={`chip ${darkMail ? 'on' : ''}`} onClick={() => setDarkMail(true)} aria-pressed={darkMail} title="Překreslit e-mail do tmavých barev">
-                  ☾ Tmavé
-                </button>
-                <button className={`chip ${!darkMail ? 'on' : ''}`} onClick={() => setDarkMail(false)} aria-pressed={!darkMail} title="Zobrazit e-mail v barvách, jak ho odesílatel poslal">
-                  ☀ Původní
-                </button>
-              </span>
-            )}
-            {htmlOn && hasRemote && <RemoteImagesNote m={m} shown={allowRemote} onShow={setAllowRemote} onChanged={(r) => setM({ ...m, remoteImages: r })} guard={p.guard} />}
-          </div>
-        )}
         <div className="body">{m.html && htmlOn ? <HtmlBody html={m.html} allowRemote={allowRemote} darkMail={darkMail} /> : <TextBody text={m.text} />}</div>
       </div>
     </section>

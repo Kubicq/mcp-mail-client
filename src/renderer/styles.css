@@ -211,7 +211,7 @@ input[type='radio'] {
   flex: 1;
 }
 .mail-area.rows .mail-frame {
-  height: max(300px, calc(100vh - var(--list-h, 320px) - 300px));
+  height: max(300px, calc(100vh - var(--list-h, 320px) - 200px));
 }
 
 /* drag handles between panes */
@@ -529,7 +529,7 @@ body.resizing-y * {
 .toolbar {
   display: flex;
   gap: 4px;
-  padding: 8px 16px;
+  padding: 5px 12px;
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
   align-items: center;
@@ -547,18 +547,53 @@ body.resizing-y * {
 .reader-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 24px 24px;
+  padding: 10px 20px 20px;
 }
 .subject {
-  font-size: 20px;
-  margin: 0 0 8px;
+  font-size: 18px;
+  margin: 0;
   font-weight: 650;
+  line-height: 1.3;
+}
+/* subject, tags and "+ Poznámka" on one line */
+.subject-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.subject-row .row-tags {
+  margin-top: 0;
+}
+.subject-row .add-note {
+  margin: 0 0 0 auto;
+  white-space: nowrap;
+}
+.subject-row .note-card {
+  flex-basis: 100%;
 }
 .msg-head {
   display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  margin: 12px 0;
+  gap: 10px;
+  align-items: center;
+  margin: 8px 0 6px;
+  line-height: 1.35;
+}
+.msg-head .avatar.big {
+  width: 34px;
+  height: 34px;
+  font-size: 12px;
+}
+/* message format, colours, pictures and "Vše od" on one line */
+.msg-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-bottom: 6px;
+}
+.msg-bar .rule-bar {
+  margin: 0 0 0 auto;
 }
 .msg-meta {
   flex: 1;
@@ -615,7 +650,7 @@ body.resizing-y * {
 }
 .mail-frame {
   width: 100%;
-  height: max(420px, calc(100vh - 330px));
+  height: max(420px, calc(100vh - 220px));
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: #fff;
@@ -1377,7 +1412,6 @@ select.inline {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  margin: -4px 0 10px 52px;
 }
 .rule-bar .chip {
   font-size: 12px;
