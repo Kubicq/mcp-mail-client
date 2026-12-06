@@ -1009,22 +1009,38 @@ body.resizing-y * {
 /* ---------------------------------------------------------------- tags */
 /* Each tag carries --tag-h (hue from its name, see core/tags.ts): same name, same color. */
 .tag.colored {
-  --tag-bg: hsl(var(--tag-h) 75% 92%);
-  --tag-fg: hsl(var(--tag-h) 60% 28%);
-  --tag-line: hsl(var(--tag-h) 55% 80%);
+  --tag-bg: hsl(var(--tag-h) 70% 50% / 0.1);
+  --tag-bg-hover: hsl(var(--tag-h) 70% 50% / 0.18);
+  --tag-fg: hsl(var(--tag-h) 55% 30%);
+  --tag-icon: hsl(var(--tag-h) 65% 48%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px 0 5px;
   background: var(--tag-bg);
-  border-color: var(--tag-line);
+  border-color: transparent;
   color: var(--tag-fg);
   font: inherit;
   font-size: 11px;
+  font-weight: 500;
   line-height: 18px;
   cursor: default;
+}
+/* tag-shaped glyph in the tag's color */
+.tag.colored::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 10px;
+  background: var(--tag-icon);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 2.5A1.5 1.5 0 0 1 2.5 1h4.4a1.5 1.5 0 0 1 1.06.44l6.6 6.6a1.5 1.5 0 0 1 0 2.12l-4.4 4.4a1.5 1.5 0 0 1-2.12 0l-6.6-6.6A1.5 1.5 0 0 1 1 6.9zM4.5 6a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 2.5A1.5 1.5 0 0 1 2.5 1h4.4a1.5 1.5 0 0 1 1.06.44l6.6 6.6a1.5 1.5 0 0 1 0 2.12l-4.4 4.4a1.5 1.5 0 0 1-2.12 0l-6.6-6.6A1.5 1.5 0 0 1 1 6.9zM4.5 6a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 button.tag.colored {
   cursor: pointer;
 }
 button.tag.colored:hover {
-  border-color: var(--tag-fg);
+  background: var(--tag-bg-hover);
 }
 .tag-dot {
   display: inline-block;
@@ -1041,18 +1057,20 @@ button.tag.colored:hover {
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) .tag.colored {
-    --tag-bg: hsl(var(--tag-h) 35% 22%);
+    --tag-bg: hsl(var(--tag-h) 60% 60% / 0.14);
+    --tag-bg-hover: hsl(var(--tag-h) 60% 60% / 0.24);
     --tag-fg: hsl(var(--tag-h) 75% 80%);
-    --tag-line: hsl(var(--tag-h) 35% 34%);
+    --tag-icon: hsl(var(--tag-h) 70% 65%);
   }
   :root:not([data-theme='light']) .tag-dot {
     background: hsl(var(--tag-h) 65% 60%);
   }
 }
 :root[data-theme='dark'] .tag.colored {
-  --tag-bg: hsl(var(--tag-h) 35% 22%);
+  --tag-bg: hsl(var(--tag-h) 60% 60% / 0.14);
+  --tag-bg-hover: hsl(var(--tag-h) 60% 60% / 0.24);
   --tag-fg: hsl(var(--tag-h) 75% 80%);
-  --tag-line: hsl(var(--tag-h) 35% 34%);
+  --tag-icon: hsl(var(--tag-h) 70% 65%);
 }
 :root[data-theme='dark'] .tag-dot {
   background: hsl(var(--tag-h) 65% 60%);
