@@ -2096,6 +2096,7 @@ button.thread-row:hover {
   background: transparent;
   color: var(--muted);
   border-style: dashed;
+  border-color: hsl(var(--tag-h) 40% 60% / 0.6);
 }
 .tag.pick.all {
   font-weight: 600;
