@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { ImapFlow } from 'imapflow';
 import { SMTPServer } from 'smtp-server';
-import { EmailCore, MemorySecretStore, type Change } from '../core/index.js';
+import { Agent, EmailCore, MemorySecretStore, type Change } from '../core/index.js';
 import { decodeKeyword, encodeKeyword } from '../core/mime/parse.js';
 import { tagHue } from '../core/tags.js';
 
@@ -421,5 +421,29 @@ test('mail missing from the "days" window is filled in, without counting as new 
     core.off('change', onChange);
     const a2 = core.listAccounts().find((a) => a.id === accountId)!;
     await core.updateAccount(accountId, { settings: { ...a2.settings, initialSyncDays: 0 } });
+  }
+});
+
+test('renaming a folder keeps its downloaded mail and subfolders, and mail rules follow it', async () => {
+  await core.createFolder(accountId, 'Projekty');
+  await core.createFolder(accountId, 'Projekty/Stare');
+  await inject(msg({ id: 'ren-1@x.cz', from: 'a@x.cz', subject: 'Ve složce', body: 'x', date: new Date().toUTCString() }), 'Projekty');
+  await inject(msg({ id: 'ren-2@x.cz', from: 'a@x.cz', subject: 'V podsložce', body: 'y', date: new Date().toUTCString() }), 'Projekty/Stare');
+  await core.sync(accountId);
+  const before = core.search({ accountId, folder: 'Projekty' }).messages[0]!;
+  const rule = core.playbook.createRule({ name: 'Do projektů', accountId: null, match: 'all', conditions: [{ field: 'from', op: 'contains', value: 'a@x.cz' }], actions: [{ type: 'move', folder: 'Projekty/Stare' }] }, 'vy');
+  try {
+    await new Agent(core, 'user', 'desktop').renameFolder(accountId, 'Projekty', 'Zakázky');
+    const paths = core.listFolders(accountId).map((f) => f.path);
+    assert.ok(paths.includes('Zakázky') && paths.includes('Zakázky/Stare'), `renamed with subfolder: ${paths.join(', ')}`);
+    assert.ok(!paths.some((p) => p.startsWith('Projekty')), 'the old name is gone');
+    const after = core.search({ accountId, folder: 'Zakázky' }).messages;
+    assert.equal(after[0]?.id, before.id, 'the same local message, not downloaded again');
+    assert.equal(core.search({ accountId, folder: 'Zakázky/Stare' }).messages[0]?.subject, 'V podsložce');
+    assert.deepEqual(core.playbook.getRule(rule.id)?.actions, [{ type: 'move', folder: 'Zakázky/Stare' }], 'the rule moves mail to the new name');
+    await core.sync(accountId);
+    assert.equal(core.search({ accountId, folder: 'Zakázky' }).messages[0]?.id, before.id, 'a sync after the rename changes nothing');
+  } finally {
+    core.playbook.deleteRule(rule.id, 'vy');
   }
 });

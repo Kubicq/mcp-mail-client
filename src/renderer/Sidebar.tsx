@@ -93,6 +93,8 @@ export function Sidebar(p: {
   version?: string;
   updateAvailable?: string | null;
   onAbout: () => void;
+  /** Right-click on a folder of an account. */
+  onFolderMenu?: (e: React.MouseEvent, accountId: string, folder: FolderView) => void;
 }) {
   const isMail = p.view.kind === 'mail' && !p.mailbox.tag;
   const hues = accountHues(p.accounts);
@@ -103,8 +105,8 @@ export function Sidebar(p: {
       .filter((f) => f.specialUse === use)
       .reduce((s, f) => s + f.unread, 0);
 
-  const item = (label: string, icon: string, active: boolean, onClick: () => void, badge?: number, title?: string) => (
-    <button className={`nav-item ${active ? 'active' : ''}`} onClick={onClick} title={title ?? label}>
+  const item = (label: string, icon: string, active: boolean, onClick: () => void, badge?: number, title?: string, onMenu?: (e: React.MouseEvent) => void) => (
+    <button className={`nav-item ${active ? 'active' : ''}`} onClick={onClick} onContextMenu={onMenu} title={title ?? label}>
       <span className="nav-icon" aria-hidden>
         {icon}
       </span>
@@ -172,11 +174,13 @@ export function Sidebar(p: {
                   isMail && p.mailbox.accountId === a.id && (p.mailbox.folder === f.path || p.mailbox.folder === f.specialUse),
                   () => p.onMailbox({ accountId: a.id, folder: f.path }),
                   f.specialUse === 'inbox' || f.specialUse === 'junk' ? f.unread : f.specialUse === 'drafts' ? f.total : undefined,
+                  undefined,
+                  p.onFolderMenu && ((e) => p.onFolderMenu!(e, a.id, f)),
                 ),
               )}
               {!folded && other.map((f) => (
                 <div key={f.path} style={{ paddingLeft: `${Math.max(0, f.path.split(f.delimiter).length - 1) * 12}px` }}>
-                  {item(f.name, '▸', isMail && p.mailbox.accountId === a.id && p.mailbox.folder === f.path, () => p.onMailbox({ accountId: a.id, folder: f.path }), f.unread, f.path)}
+                  {item(f.name, '▸', isMail && p.mailbox.accountId === a.id && p.mailbox.folder === f.path, () => p.onMailbox({ accountId: a.id, folder: f.path }), f.unread, f.path, p.onFolderMenu && ((e) => p.onFolderMenu!(e, a.id, f)))}
                 </div>
               ))}
             </section>

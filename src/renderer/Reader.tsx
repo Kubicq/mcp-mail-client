@@ -6,7 +6,7 @@ import { PaperclipIcon } from './icons.js';
 import { domainOf, type QuickRuleRequest } from './QuickRule.js';
 import { folderLabels, accountTint, accountHues } from './util.js';
 import { FolderSelect } from './FolderSelect.js';
-import { api, type AccountView, type FolderView, type MessageSummary, type MessageView } from './api.js';
+import { api, onChange, type AccountView, type FolderView, type MessageSummary, type MessageView } from './api.js';
 import { FOLDER_LABEL, PRIORITY_LABEL, fmtDate, fmtSize, full, hue, initials, who } from './util.js';
 import { Tag, visibleTags } from './Tag.js';
 
@@ -20,6 +20,7 @@ interface Actions {
   reply: (all: boolean) => unknown;
   forward: () => unknown;
   editDraft: () => unknown;
+  editTags: () => unknown;
 }
 
 /** One attachment: open on click, save with the arrow. */
@@ -333,6 +334,16 @@ export function Reader(p: {
   /** null = follow the account's message format setting */
   const [showHtml, setShowHtml] = useState<boolean | null>(null);
   const [rev, setRev] = useState(0);
+  // Flags changed elsewhere (tags from the menu or dialog, another computer): update them in place, the body stays.
+  useEffect(
+    () =>
+      onChange((c) => {
+        if (c.kind !== 'message.updated' || Number(c.entityId) !== p.messageId || !c.data['flags']) return;
+        const flags = c.data['flags'] as MessageView['flags'];
+        setM((cur) => (cur && cur.id === p.messageId ? { ...cur, flags } : cur));
+      }),
+    [p.messageId],
+  );
 
   useEffect(() => {
     if (!p.messageId) return;
@@ -408,6 +419,9 @@ export function Reader(p: {
         </button>
         <button onClick={async () => (await p.actions.flag({ flagged: !m.flags.flagged }), setRev((r) => r + 1))} title="Hvězdička (s)" className={m.flags.flagged ? 'on' : ''}>
           ★
+        </button>
+        <button onClick={() => p.actions.editTags()} title="Štítky (l)" aria-label="Štítky">
+          🏷
         </button>
         <button onClick={() => p.actions.flag({ seen: false }, 'Označeno jako nepřečtené')} title="Nepřečtené (u)">
           ●

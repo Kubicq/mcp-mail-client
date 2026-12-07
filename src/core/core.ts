@@ -546,8 +546,24 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     return this.session(accountId).createFolder(path);
   }
 
-  renameFolder(accountId: string, path: string, newPath: string) {
-    return this.session(accountId).renameFolder(path, newPath);
+  /** Rename a folder (with its subfolders); mail rules that move mail there follow the new name. */
+  async renameFolder(accountId: string, path: string, newPath: string) {
+    const d = this.store.getFolder(accountId, path)?.delimiter ?? '/';
+    await this.session(accountId).renameFolder(path, newPath);
+    const rename = (p: string) => (p === path || p.startsWith(path + d) ? newPath + p.slice(path.length) : p);
+    const acc = this.listAccounts().find((a) => a.id === accountId);
+    const sel = acc?.settings.syncFolders;
+    if (acc && Array.isArray(sel) && sel.some((p) => rename(p) !== p)) await this.updateAccount(accountId, { settings: { ...acc.settings, syncFolders: sel.map(rename) } });
+    for (const r of this.playbook.listRules()) {
+      if (r.accountId && r.accountId !== accountId) continue;
+      let changed = false;
+      const actions = r.actions.map((a) => {
+        if (a.type !== 'move' || rename(a.folder) === a.folder) return a;
+        changed = true;
+        return { ...a, folder: rename(a.folder) };
+      });
+      if (changed) this.playbook.updateRule(r.id, { actions }, 'user');
+    }
   }
 
   deleteFolder(accountId: string, path: string) {

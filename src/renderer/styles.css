@@ -2059,3 +2059,38 @@ button.thread-row:hover {
 .body-switch {
   flex-wrap: wrap;
 }
+
+/* Tag editor: chips to switch on/off, a field for a new tag */
+.tag-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 40vh;
+  overflow: auto;
+}
+.tag.pick {
+  font-size: 13px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.tag.pick.none {
+  background: transparent;
+  color: var(--muted);
+  border-style: dashed;
+}
+.tag.pick.all {
+  font-weight: 600;
+}
+.tag-new {
+  display: flex;
+  gap: 6px;
+}
+.tag-new input {
+  flex: 1;
+}
+.error-text {
+  color: var(--danger);
+  font-size: 12px;
+  margin: 0;
+}

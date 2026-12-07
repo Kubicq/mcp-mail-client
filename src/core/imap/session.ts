@@ -201,7 +201,7 @@ export class AccountSession {
           name: box.name,
           delimiter: box.delimiter ?? '/',
           specialUse: roles.get(box.path) ?? null,
-          subscribed: box.subscribed,
+          subscribed: !!box.subscribed,
         });
         if (created) this.emit('folder.added', id, { path: box.path });
       }
@@ -570,9 +570,20 @@ export class AccountSession {
   }
 
   async renameFolder(path: string, newPath: string): Promise<void> {
+    const f = this.store.getFolder(this.account.id, path);
+    // Subscriptions do not always follow a rename; keep the renamed folders as subscribed as they were.
+    const subscribed = this.store
+      .listFolders(this.account.id)
+      .filter((x) => x.subscribed && (x.path === path || (f && x.path.startsWith(path + f.delimiter))))
+      .map((x) => newPath + x.path.slice(path.length));
     await this.run(async (c) => {
       await c.mailboxRename(path, newPath);
+      for (const p of subscribed) await c.mailboxSubscribe(p).catch(() => undefined);
     });
+    if (f && f.path === path) {
+      this.store.renameFolder(this.account.id, path, newPath, f.delimiter);
+      this.emit('folder.renamed', f.id, { from: path, to: newPath });
+    }
     await this.refreshFolders();
   }
 

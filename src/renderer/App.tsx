@@ -10,11 +10,12 @@ import { Playbook } from './Playbook.js';
 import { Notes, useDueNotes } from './Notes.js';
 import { ChatPanel } from './ChatPanel.js';
 import { Splitter } from './Splitter.js';
-import { NewFolderDialog } from './FolderSelect.js';
+import { NewFolderDialog, RenameFolderDialog } from './FolderSelect.js';
+import { TagDialog } from './TagDialog.js';
 import { useLayout } from './layout.js';
 import { ContextMenu, type MenuItem } from './ContextMenu.js';
 import { QuickRuleDialog, domainOf, type QuickRuleRequest } from './QuickRule.js';
-import { folderLabels } from './util.js';
+import { FOLDER_LABEL, folderLabels } from './util.js';
 
 export type View = { kind: 'mail' } | { kind: 'settings' } | { kind: 'approvals' } | { kind: 'activity' } | { kind: 'playbook' } | { kind: 'notes' };
 
@@ -199,6 +200,14 @@ export function App() {
       },
       reply: async (all: boolean) => activeId && setCompose((await guard(api.replyInput(activeId, all))) ?? null),
       forward: async () => activeId && setCompose((await guard(api.forwardInput(activeId))) ?? null),
+      /** Open the tag editor for the selected messages (or the open one). */
+      editTags: async () => {
+        if (!ids.length) return;
+        const keywords = await Promise.all(
+          ids.map(async (id) => list.messages.find((m) => m.id === id)?.flags.keywords ?? (await guard(api.message(id)))?.flags.keywords ?? []),
+        );
+        setTagEdit({ ids: [...ids], keywords });
+      },
       editDraft: async () => {
         if (!activeId) return;
         const input = await guard(api.editDraftInput(activeId));
@@ -213,6 +222,20 @@ export function App() {
   const [ctx, setCtx] = useState<{ x: number; y: number; id: number } | null>(null);
   const [quickRule, setQuickRule] = useState<QuickRuleRequest | null>(null);
   const [newFolderFor, setNewFolderFor] = useState<string | null>(null);
+  const [tagEdit, setTagEdit] = useState<{ ids: number[]; keywords: string[][] } | null>(null);
+  const [folderCtx, setFolderCtx] = useState<{ x: number; y: number; accountId: string; folder: FolderView } | null>(null);
+  const [renaming, setRenaming] = useState<{ accountId: string; folder: FolderView } | null>(null);
+
+  const folderMenu = (c: NonNullable<typeof folderCtx>): MenuItem[] => {
+    const f = c.folder;
+    return [
+      { kind: 'header', label: f.specialUse ? (FOLDER_LABEL[f.specialUse] ?? f.name) : f.name },
+      { label: 'Otevřít', onSelect: () => openMailbox({ accountId: c.accountId, folder: f.path }) },
+      f.specialUse || f.path.toUpperCase() === 'INBOX'
+        ? { label: 'Přejmenovat… (systémovou složku nejde)', disabled: true, onSelect: () => undefined }
+        : { label: 'Přejmenovat…', onSelect: () => setRenaming({ accountId: c.accountId, folder: f }) },
+    ];
+  };
   const closeCtx = useCallback(() => setCtx(null), []);
 
   const openContextMenu = (e: React.MouseEvent, m: MessageSummary) => {
@@ -252,6 +275,23 @@ export function App() {
         : { label: 'Přidat hvězdičku', hint: 'S', onSelect: () => void actions.flag({ flagged: true }) },
       { kind: 'separator' },
     );
+    {
+      // Tags: every tag in use, ticked when all the messages acted on have it; one click adds or removes it.
+      const acted = multi ? list.messages.filter((x) => selected.includes(x.id)) : [m];
+      const has = (t: string) => acted.every((x) => x.flags.keywords.some((k) => k.toLowerCase() === t.toLowerCase()));
+      items.push({
+        kind: 'submenu',
+        label: 'Štítky',
+        items: [
+          ...tags.map((t): MenuItem => ({
+            label: `${has(t.name) ? '✓' : ' '} ${t.name}`,
+            onSelect: () => void actions.flag(has(t.name) ? { removeKeywords: [t.name] } : { addKeywords: [t.name] }, has(t.name) ? `Štítek ${t.name} odebrán` : `Štítek ${t.name} přidán`),
+          })),
+          ...(tags.length ? [{ kind: 'separator' } as MenuItem] : []),
+          { label: tags.length ? 'Upravit štítky…' : 'Přidat štítek…', hint: 'L', onSelect: () => void actions.editTags() },
+        ],
+      });
+    }
     const labels = folderLabels(folders[m.accountId] ?? []);
     const targets = (folders[m.accountId] ?? []).filter((f) => f.path !== m.folder && f.specialUse !== 'drafts' && f.specialUse !== 'sent');
     items.push({
@@ -370,6 +410,7 @@ export function App() {
         a: () => void actions.reply(true),
         f: () => void actions.forward(),
         s: () => void actions.flag({ flagged: !msgs[i]?.flags.flagged }),
+        l: () => void actions.editTags(),
         u: () => void actions.flag({ seen: false }),
         c: newMessage,
         '/': () => document.getElementById('search')?.focus(),
@@ -416,6 +457,10 @@ export function App() {
         version={version}
         updateAvailable={updateAvailable}
         onAbout={openAbout}
+        onFolderMenu={(e, accountId, folder) => {
+          e.preventDefault();
+          setFolderCtx({ x: e.clientX, y: e.clientY, accountId, folder });
+        }}
       />
       <Splitter size="sidebarWidth" axis="x" label="Šířka postranního panelu" />
       </>)}
@@ -485,6 +530,27 @@ export function App() {
         />
       )}
       {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={menuItems(ctx.id)} onClose={closeCtx} />}
+      {folderCtx && <ContextMenu x={folderCtx.x} y={folderCtx.y} items={folderMenu(folderCtx)} onClose={() => setFolderCtx(null)} />}
+      {renaming && (
+        <RenameFolderDialog
+          accountId={renaming.accountId}
+          folder={renaming.folder}
+          folders={folders[renaming.accountId] ?? []}
+          guard={guard}
+          onRenamed={(path) => {
+            if (mailbox.accountId === renaming.accountId && mailbox.folder === renaming.folder.path) openMailbox({ accountId: renaming.accountId, folder: path });
+          }}
+          onClose={() => setRenaming(null)}
+        />
+      )}
+      {tagEdit && (
+        <TagDialog
+          keywords={tagEdit.keywords}
+          known={tags.map((t) => t.name)}
+          onApply={(change) => guard(api.setFlags(tagEdit.ids, change), 'Štítky uloženy')}
+          onClose={() => setTagEdit(null)}
+        />
+      )}
       {newFolderFor && (
         <NewFolderDialog
           accountId={newFolderFor}

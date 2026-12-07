@@ -155,3 +155,63 @@ export function NewFolderDialog(p: {
     </div>
   );
 }
+
+/** Small dialog: rename a folder (it stays where it is, under the same parent folder). */
+export function RenameFolderDialog(p: {
+  accountId: string;
+  folder: { path: string; name: string; delimiter?: string };
+  folders: { path: string }[];
+  guard: Guard;
+  onRenamed: (newPath: string) => void;
+  onClose: () => void;
+}) {
+  const d = p.folder.delimiter ?? '/';
+  const parent = p.folder.path.includes(d) ? p.folder.path.slice(0, p.folder.path.lastIndexOf(d) + 1) : '';
+  const [name, setName] = useState(p.folder.name);
+  const [busy, setBusy] = useState(false);
+  const clean = name.trim();
+  const newPath = parent + clean;
+  const taken = p.folders.some((f) => f.path.toLowerCase() === newPath.toLowerCase() && f.path !== p.folder.path);
+  const bad = !clean || clean.includes(d) || taken;
+  const rename = async () => {
+    if (bad) return;
+    if (newPath === p.folder.path) return p.onClose();
+    setBusy(true);
+    const r = await p.guard(api.renameFolder(p.accountId, p.folder.path, newPath), `Složka přejmenována na ${clean}`);
+    setBusy(false);
+    if (r) {
+      p.onRenamed(newPath);
+      p.onClose();
+    }
+  };
+  return (
+    <div className="compose-backdrop" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
+      <div className="dialog" role="dialog" aria-label="Přejmenovat složku">
+        <header className="card-head">
+          <strong>Přejmenovat složku {p.folder.name}</strong>
+          <button className="icon" onClick={p.onClose} aria-label="Zavřít">
+            ×
+          </button>
+        </header>
+        <input
+          autoFocus
+          value={name}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void rename();
+            if (e.key === 'Escape') p.onClose();
+          }}
+        />
+        {taken && <p className="error-text">Složka s tímto názvem už existuje.</p>}
+        {clean.includes(d) && <p className="error-text">Název nesmí obsahovat „{d}“.</p>}
+        <div className="actions">
+          <button className="primary" disabled={busy || bad} onClick={rename}>
+            {busy ? 'Přejmenovávám…' : 'Přejmenovat'}
+          </button>
+          <button onClick={p.onClose}>Zrušit</button>
+        </div>
+      </div>
+    </div>
+  );
+}

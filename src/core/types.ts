@@ -175,6 +175,7 @@ export type ChangeKind =
   | 'message.removed'
   | 'folder.added'
   | 'folder.removed'
+  | 'folder.renamed'
   | 'account.added'
   | 'account.updated'
   | 'account.removed'

@@ -103,6 +103,12 @@ vyber stejné místo.
 - **Seznam zpráv:** nahoře hledání a přepínače *Nepřečtené*, *★* (s hvězdičkou) a sponka (s přílohou).
   Hledání nerozlišuje velikost písmen ani diakritiku. Přepínač **Všude** hledá ve všech složkách.
 - **Štítky:** kliknutím na štítek v panelu nebo u zprávy uvidíš poštu s tímto štítkem ze všech složek.
+  Štítek přidáš nebo odebereš tlačítkem **🏷** v liště zprávy (nebo klávesou **L**): klikáním zapínáš a vypínáš
+  existující štítky, do pole napíšeš nový a **Uložit** je zapíše (i u více vybraných zpráv najednou). Rychleji to
+  jde pravým tlačítkem na zprávě → **Štítky**, kde jedno kliknutí štítek přidá nebo odebere.
+- **Přejmenování složky:** pravým tlačítkem na složku v levém panelu → **Přejmenovat…**. Stažená pošta zůstane
+  a pravidla, která do složky přesouvají, se přepíšou na nový název. Systémové složky (Doručené, Koš…) přejmenovat
+  nejde.
 - **Velikosti a rozložení:** okraje mezi postranním panelem, seznamem, zprávou a chatem jdou táhnout myší
   (dvojklik na okraj vrátí výchozí velikost). Tlačítko **◫ / ⬒** vedle filtrů přepíná, jestli je zpráva
   **vedle** seznamu (sloupce), nebo **pod** ním (pak táhnutím měníš výšku seznamu). Totéž je v Nastavení → Vzhled
@@ -333,6 +339,7 @@ koncepty, odeslání, poznámky, automatické mazání koše. U většiny akcí 
 | **Delete**, **#** | do koše (v Koši trvale smazat) |
 | **!** | spam |
 | **S** | hvězdička |
+| **L** | štítky |
 | **U** | označit jako nepřečtené |
 | **/** | hledat |
 | **Enter** | upravit koncept |

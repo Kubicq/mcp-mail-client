@@ -211,6 +211,23 @@ export class Store {
     return { id: r.lastInsertRowid, created: true };
   }
 
+  /**
+   * A folder renamed on the server: move it and its subfolders to the new path, keeping their ids,
+   * so the downloaded mail stays (it is not fetched again).
+   */
+  renameFolder(accountId: string, from: string, to: string, delimiter: string): void {
+    const rows = this.db.all<{ id: number; path: string }>('SELECT id, path FROM folders WHERE account_id = ?', [accountId]);
+    this.db.transaction(() => {
+      for (const r of rows) {
+        const sub = r.path.startsWith(from + delimiter);
+        if (r.path !== from && !sub) continue;
+        const path = to + r.path.slice(from.length);
+        this.db.run('DELETE FROM folders WHERE account_id = ? AND path = ? AND id != ?', [accountId, path, r.id]);
+        this.db.run('UPDATE folders SET path = ?, name = ? WHERE id = ?', [path, path.split(delimiter).pop() ?? path, r.id]);
+      }
+    });
+  }
+
   deleteFolder(id: number): void {
     this.db.transaction(() => {
       this.db.run('DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE folder_id = ?)', [id]);

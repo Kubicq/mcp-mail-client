@@ -126,6 +126,7 @@ export function createApi(
     purgeTrash: (accountId?: string) => core.purgeTrash(accountId),
     annotate: (messageId: number, scope: 'message' | 'thread', patch: AnnotationPatch) => user.annotate(messageId, scope, patch),
     createFolder: (accountId: string, path: string) => user.createFolder(accountId, path),
+    renameFolder: (accountId: string, path: string, newPath: string) => user.renameFolder(accountId, path, newPath),
 
     // compose
     replyInput: (id: number, replyAll: boolean) => core.replyInput(id, { replyAll, text: '' }),
