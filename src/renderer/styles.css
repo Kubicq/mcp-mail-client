@@ -753,6 +753,14 @@ body.resizing-y * {
 .compose header {
   justify-content: space-between;
 }
+.compose .receipt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
 .field {
   display: flex;
   flex-direction: column;
@@ -1613,6 +1621,24 @@ select.inline {
   font-weight: 600;
   font-size: 15px;
   text-align: left;
+}
+.receipt-pill {
+  white-space: nowrap;
+  font-size: 11px;
+}
+.receipt-pill.read,
+.receipt-pill.delivered {
+  color: var(--ok, #2e7d32);
+  border-color: currentColor;
+}
+.receipt-pill.failed {
+  background: var(--danger);
+  color: #fff;
+  border-color: var(--danger);
+}
+.receipt-pill.delayed,
+.receipt-pill.deleted {
+  color: var(--muted);
 }
 .pill.due {
   background: var(--danger);

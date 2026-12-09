@@ -101,6 +101,16 @@ export interface MessageFlags {
   keywords: string[];
 }
 
+export type ReceiptKind = 'read' | 'deleted' | 'delivered' | 'delayed' | 'failed';
+
+/** A read receipt (MDN) or delivery report (DSN) that came back for a sent message. */
+export interface Receipt {
+  kind: ReceiptKind;
+  /** Recipient the receipt is about (address), may be empty. */
+  by: string;
+  date: string;
+}
+
 export interface MessageSummary {
   id: number;
   accountId: string;
@@ -118,6 +128,8 @@ export interface MessageSummary {
   hasAttachments: boolean;
   snippet: string;
   size: number;
+  /** Receipts that came back for this message (hidden from the lists as messages of their own). */
+  receipts?: Receipt[];
 }
 
 export interface AttachmentInfo {
@@ -208,6 +220,10 @@ export interface SendInput {
   attachments?: { filename: string; path?: string; content?: string | Buffer; contentType?: string; encoding?: 'base64' }[];
   /** Append the account signature to the text body. Default true. */
   includeSignature?: boolean;
+  /** Ask the recipient's mail client for a read receipt (Disposition-Notification-To). */
+  requestReadReceipt?: boolean;
+  /** Ask the receiving server for a delivery receipt (SMTP DSN NOTIFY=SUCCESS); ignored by servers without DSN. */
+  requestDeliveryReceipt?: boolean;
 }
 
 export interface SendResult {

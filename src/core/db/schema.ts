@@ -274,4 +274,22 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE folders ADD COLUMN seen_uid INTEGER NOT NULL DEFAULT 0;
   UPDATE folders SET seen_uid = COALESCE((SELECT MAX(uid) FROM messages WHERE messages.folder_id = folders.id), 0);
   `,
+  /* v10: read and delivery receipts: kept off the message lists, shown on the message they confirm */ `
+  ALTER TABLE messages ADD COLUMN receipt_for TEXT;   -- Message-ID of the confirmed message; null = ordinary mail
+  ALTER TABLE messages ADD COLUMN receipt_kind TEXT;  -- 'read' | 'deleted' | 'delivered' | 'delayed' | 'failed'
+  ALTER TABLE messages ADD COLUMN receipt_by TEXT;    -- recipient(s) the receipt is about
+  CREATE INDEX idx_messages_receipt_for ON messages(account_id, receipt_for);
+  `,
+  /* v11: receipts kept on their own, so the receipt messages can be cleared away from the server */ `
+  CREATE TABLE receipts (
+    account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    message_id    TEXT NOT NULL,   -- Message-ID of the confirmed message
+    kind          TEXT NOT NULL,
+    recipient     TEXT NOT NULL DEFAULT '',
+    date          TEXT NOT NULL,
+    UNIQUE (account_id, message_id, kind, recipient, date)
+  );
+  INSERT OR IGNORE INTO receipts (account_id, message_id, kind, recipient, date)
+    SELECT account_id, receipt_for, receipt_kind, COALESCE(receipt_by, ''), date FROM messages WHERE receipt_for IS NOT NULL;
+  `,
 ];

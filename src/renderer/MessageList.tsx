@@ -8,6 +8,7 @@ import type { AccountView, FolderView, MessageSummary } from './api.js';
 import type { Mailbox } from './Sidebar.js';
 import { FOLDER_LABEL, fmtDate, hue, initials, who } from './util.js';
 import { Tag, tagStyle, visibleTags } from './Tag.js';
+import { Receipts } from './Receipts.js';
 
 export interface Filters {
   text: string;
@@ -273,6 +274,7 @@ export function MessageList(p: {
                     {m.snippet && <span className="row-snip"> – {m.snippet}</span>}
                   </span>
                   <span className="row-marks">
+                    <Receipts receipts={m.receipts} />
                     {tags.map((k) => (
                       <span key={k} className="tag-dot" style={tagStyle(k)} title={k} />
                     ))}
@@ -300,6 +302,7 @@ export function MessageList(p: {
                         <PaperclipIcon />
                       </span>
                     )}
+                    <Receipts receipts={m.receipts} />
                   </div>
                   <div className="row-snippet">{m.snippet}</div>
                   {(multi || p.mailbox.tag || tags.length > 0) && (

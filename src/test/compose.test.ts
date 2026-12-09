@@ -61,3 +61,39 @@ test('signature block is taken out of a sent Thunderbird / Gmail message', () =>
   assert.equal(extractSignatureHtml('<div dir="ltr" class="gmail_signature" data-x="1"><div>Pavel</div></div>'), '<div>Pavel</div>');
   assert.equal(extractSignatureHtml('<p>Bez podpisu</p>'), null);
 });
+
+test('receipts: read receipt adds Disposition-Notification-To, delivery receipt sends DSN', async () => {
+  const { buildRaw, smtpSend } = await import('../core/smtp/compose.js');
+  const { SMTPServer } = await import('smtp-server');
+  const acc = { ...account(), id: 'a', name: 'Já', displayName: 'Já' } as unknown as Account;
+  const withReceipt = (await buildRaw(acc, { to: ['x@y.cz'], subject: 's', text: 't', requestReadReceipt: true })).wire.toString();
+  assert.match(withReceipt, /^Disposition-Notification-To: ja@example\.com\r?$/m);
+  const without = (await buildRaw(acc, { to: ['x@y.cz'], subject: 's', text: 't' })).wire.toString();
+  assert.doesNotMatch(without, /Disposition-Notification-To/i);
+
+  const seen: { ret?: unknown; notify?: unknown }[] = [];
+  const server = new SMTPServer({
+    hideDSN: false,
+    authOptional: true,
+    disabledCommands: ['STARTTLS'],
+    onAuth: (_a, _s, cb) => cb(null, { user: 'u' }),
+    onRcptTo: (addr, session, cb) => {
+      seen.push({ ret: (session.envelope as { dsn?: { ret?: unknown } }).dsn?.ret, notify: (addr as { dsn?: { notify?: unknown } }).dsn?.notify });
+      cb();
+    },
+    onData: (s, _session, cb) => (s.resume(), s.on('end', () => cb())),
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.server.address() as { port: number }).port;
+  const smtpAcc = { ...acc, smtp: { host: '127.0.0.1', port, secure: false, user: 'u' } } as unknown as Account;
+  try {
+    const raw = Buffer.from('Subject: x\r\n\r\nx');
+    await smtpSend(smtpAcc, 'p', raw, { from: 'ja@example.com', to: ['x@y.cz'] }, { deliveryReceipt: true, envid: 'id1' });
+    await smtpSend(smtpAcc, 'p', raw, { from: 'ja@example.com', to: ['x@y.cz'] });
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+  assert.equal(seen[0]!.ret, 'HDRS');
+  assert.deepEqual(seen[0]!.notify, ['SUCCESS', 'FAILURE', 'DELAY']);
+  assert.equal(seen[1]!.notify, undefined);
+});

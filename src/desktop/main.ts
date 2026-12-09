@@ -223,7 +223,7 @@ function notifier() {
       return;
     }
     // `fresh: false` = first import or older mail filled in by sync, not newly arrived mail
-    if (c.kind !== 'message.added' || c.data['folder'] !== 'INBOX' || c.data['fresh'] === false) return;
+    if (c.kind !== 'message.added' || c.data['folder'] !== 'INBOX' || c.data['fresh'] === false || c.data['receipt']) return;
     pending.push({ id: Number(c.entityId), subject: String(c.data['subject'] ?? '') });
     if (timer) return;
     timer = setTimeout(() => {

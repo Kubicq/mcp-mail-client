@@ -165,7 +165,10 @@ export async function buildRaw(
     messageId: `<${messageId}>`,
     inReplyTo,
     references,
-    headers: { 'X-Mailer': 'MCP Mail Client' },
+    headers: {
+      'X-Mailer': 'MCP Mail Client',
+      ...(input.requestReadReceipt ? { 'Disposition-Notification-To': account.email } : {}),
+    },
     date,
   };
   // Stored copy (Sent/Drafts) keeps Bcc; the wire copy never carries it (the SMTP envelope decides).
@@ -187,6 +190,7 @@ export async function smtpSend(
   password: string,
   raw: Buffer,
   envelope: { from: string; to: string[] },
+  opts: { deliveryReceipt?: boolean; envid?: string } = {},
 ): Promise<{ accepted: string[]; rejected: string[] }> {
   const t = nodemailer.createTransport({
     host: account.smtp.host,
@@ -195,7 +199,9 @@ export async function smtpSend(
     auth: { user: account.smtp.user, pass: password },
   });
   try {
-    const info = await t.sendMail({ envelope, raw });
+    // DSN: nodemailer adds NOTIFY/RET only when the server announces the DSN extension.
+    const dsn = opts.deliveryReceipt ? { ret: 'HDRS', envid: opts.envid, notify: ['SUCCESS', 'FAILURE', 'DELAY'] } : undefined;
+    const info = await t.sendMail({ envelope, raw, ...(dsn ? { dsn } : {}) } as Mail.Options);
     const s = (l: unknown[]) => l.map((x) => (typeof x === 'string' ? x : ((x as Mail.Address).address ?? String(x))));
     return { accepted: s(info.accepted), rejected: s(info.rejected) };
   } finally {

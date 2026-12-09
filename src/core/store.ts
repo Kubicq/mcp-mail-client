@@ -10,6 +10,8 @@ import type {
   MessageDetail,
   MessageFlags,
   MessageSummary,
+  Receipt,
+  ReceiptKind,
   SearchQuery,
   SearchResult,
   SpecialUse,
@@ -43,6 +45,8 @@ export interface MessageInsert {
   flags: MessageFlags;
   hasAttachments: boolean;
   attachments: Omit<AttachmentInfo, 'id'>[];
+  /** Set when the message is a receipt that is kept off the lists and shown on the message it confirms. */
+  receipt?: { for: string; kind: ReceiptKind; by: string } | null;
 }
 
 export interface BodyUpdate {
@@ -157,8 +161,8 @@ export class Store {
   }
 
   private folderSelect = `SELECT f.*,
-      (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id) AS total,
-      (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id AND m.seen = 0) AS unread
+      (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id AND m.receipt_for IS NULL) AS total,
+      (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id AND m.seen = 0 AND m.receipt_for IS NULL) AS unread
     FROM folders f`;
 
   listFolders(accountId: string): Folder[] {
@@ -322,10 +326,12 @@ export class Store {
       const r = this.db.run(
         `INSERT INTO messages (account_id, folder_id, uid, message_id, in_reply_to, references_json, thread_id,
            subject, from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, date, size,
-           seen, flagged, answered, draft, keywords_json, has_attachments, folder_since)
+           seen, flagged, answered, draft, keywords_json, has_attachments, folder_since,
+           receipt_for, receipt_kind, receipt_by)
          VALUES (:accountId, :folderId, :uid, :messageId, :inReplyTo, :references, :threadId,
            :subject, :fromName, :fromAddr, :to, :cc, :bcc, :replyTo, :date, :size,
-           :seen, :flagged, :answered, :draft, :keywords, :hasAttachments, :folderSince)
+           :seen, :flagged, :answered, :draft, :keywords, :hasAttachments, :folderSince,
+           :receiptFor, :receiptKind, :receiptBy)
          ON CONFLICT(folder_id, uid) DO NOTHING`,
         {
           ...m,
@@ -338,6 +344,9 @@ export class Store {
           draft: m.flags.draft,
           keywords: m.flags.keywords,
           folderSince: new Date().toISOString(),
+          receiptFor: m.receipt?.for ?? null,
+          receiptKind: m.receipt?.kind ?? null,
+          receiptBy: m.receipt?.by ?? null,
         },
       );
       if (!r.changes) {
@@ -354,6 +363,15 @@ export class Store {
           m.accountId,
           m.messageId,
           threadId,
+        ]);
+      }
+      if (m.receipt) {
+        this.db.run('INSERT OR IGNORE INTO receipts (account_id, message_id, kind, recipient, date) VALUES (?, ?, ?, ?, ?)', [
+          m.accountId,
+          m.receipt.for,
+          m.receipt.kind,
+          m.receipt.by,
+          m.date,
         ]);
       }
       this.replaceAttachments(id, m.attachments);
@@ -466,9 +484,38 @@ export class Store {
     };
   }
 
+  /** Is a message with this Message-ID stored for the account (in any folder)? */
+  hasMessageId(accountId: string, messageId: string): boolean {
+    return !!this.db.get('SELECT 1 FROM messages WHERE account_id = ? AND message_id = ? LIMIT 1', [accountId, messageId]);
+  }
+
+  /** Fill in the receipts that came back for these messages (one query for the whole list). */
+  withReceipts<T extends MessageSummary>(list: T[]): T[] {
+    const keyed = list.filter((m) => m.messageId);
+    if (!keyed.length) return list;
+    const rows = this.db.all(
+      `SELECT account_id, message_id AS receipt_for, kind AS receipt_kind, recipient AS receipt_by, date FROM receipts
+        WHERE message_id IN (${keyed.map(() => '?').join(',')}) ORDER BY date`,
+      keyed.map((m) => m.messageId),
+    );
+    if (!rows.length) return list;
+    const by = new Map<string, Receipt[]>();
+    for (const r of rows) {
+      const k = `${r['account_id']}\n${r['receipt_for']}`;
+      const arr = by.get(k) ?? [];
+      arr.push({ kind: r['receipt_kind'] as ReceiptKind, by: (r['receipt_by'] as string | null) ?? '', date: r['date'] as string });
+      by.set(k, arr);
+    }
+    for (const m of keyed) {
+      const r = by.get(`${m.accountId}\n${m.messageId}`);
+      if (r) m.receipts = r;
+    }
+    return list;
+  }
+
   getSummary(id: number): MessageSummary | undefined {
     const r = this.db.get(`${this.summarySelect} WHERE m.id = ?`, [id]);
-    return r ? this.rowToSummary(r) : undefined;
+    return r ? this.withReceipts([this.rowToSummary(r)])[0] : undefined;
   }
 
   /** Internal location info used by the sync engine to act on the server. */
@@ -598,7 +645,8 @@ export class Store {
       where.push('m.thread_id = ?');
       p.push(q.threadId);
     }
-    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    where.push('m.receipt_for IS NULL');
+    const w = `WHERE ${where.join(' AND ')}`;
     const limit = Math.min(Math.max(q.limit ?? 50, 1), 500);
     const offset = Math.max(q.offset ?? 0, 0);
     const order = q.order === 'oldest' ? 'ASC' : 'DESC';
@@ -610,7 +658,7 @@ export class Store {
       limit,
       offset,
     ]);
-    return { total, messages: rows.map((r) => this.rowToSummary(r)) };
+    return { total, messages: this.withReceipts(rows.map((r) => this.rowToSummary(r))) };
   }
 
   /** Every tag in use, with how many messages carry it and how many of those are unread. */
@@ -618,7 +666,7 @@ export class Store {
     const rows = this.db.all(
       `SELECT k.value AS name, COUNT(*) AS count, SUM(1 - m.seen) AS unread
          FROM messages m JOIN folders f ON f.id = m.folder_id, json_each(m.keywords_json) k
-        ${accountId ? 'WHERE f.account_id = ?' : ''}
+        WHERE m.receipt_for IS NULL ${accountId ? 'AND f.account_id = ?' : ''}
         GROUP BY k.value ORDER BY k.value COLLATE NOCASE`,
       accountId ? [accountId] : [],
     );

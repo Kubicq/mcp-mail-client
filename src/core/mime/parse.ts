@@ -1,5 +1,5 @@
 import { simpleParser, type AddressObject, type EmailAddress } from 'mailparser';
-import type { Address, AttachmentInfo, MessageFlags, SpecialUse } from '../types.js';
+import type { Address, AttachmentInfo, MessageFlags, ReceiptKind, SpecialUse } from '../types.js';
 
 /** Minimal view of imapflow's MessageAddressObject. */
 interface ImapAddress {
@@ -131,6 +131,52 @@ export function attachmentsFromStructure(root: BodyNode | undefined): Omit<Attac
   };
   if (root) walk(root);
   return out;
+}
+
+/** Is this BODYSTRUCTURE a read receipt or delivery report (multipart/report)? */
+export function isReportStructure(root: BodyNode | undefined): boolean {
+  if (!root || (root.type ?? '').toLowerCase() !== 'multipart/report') return false;
+  const rt = (root.parameters?.['report-type'] ?? '').toLowerCase();
+  return rt === 'disposition-notification' || rt === 'delivery-status';
+}
+
+/**
+ * What a receipt says, read from its raw source: an MDN (read receipt, RFC 8098) or a DSN (delivery
+ * report, RFC 3464). `for` is the Message-ID of the confirmed message (without angle brackets).
+ * Null when the source is not a receipt or names no message.
+ */
+export function parseReceipt(source: Buffer | string): { for: string; kind: ReceiptKind; by: string } | null {
+  const raw = (typeof source === 'string' ? source : source.toString('utf8')).replace(/\r?\n[ \t]+/g, ' ');
+  const top = raw.split(/\r?\n\r?\n/, 1)[0] ?? '';
+  const ct = /^content-type:\s*multipart\/report\b[^\n]*report-type\s*=\s*"?([\w-]+)/im.exec(top);
+  if (!ct) return null;
+  const type = ct[1]!.toLowerCase();
+  const field = (name: string, text = raw) => new RegExp(`^${name}:[ \\t]*(.+?)\\s*$`, 'im').exec(text)?.[1] ?? null;
+  const addr = (v: string | null) => (v ? v.replace(/^[^;]*;\s*/, '').replace(/^<|>$/g, '').trim().toLowerCase() : '');
+  const recipients = [...raw.matchAll(/^final-recipient:[ \t]*(.+?)\s*$/gim)].map((m) => addr(m[1]!));
+  const by = [...new Set(recipients.filter(Boolean))].join(', ');
+  // The confirmed message's Message-ID inside the returned headers (after the report part), not the receipt's own.
+  const returned = () => {
+    const at = raw.search(/^content-type:\s*(message\/rfc822|text\/rfc822-headers|message\/rfc822-headers)\b/im);
+    return at >= 0 ? field('message-id', raw.slice(at)) : null;
+  };
+  const refs = () => normMsgId(field('in-reply-to', top)) ?? parseMsgIdList(field('references', top)).pop() ?? null;
+
+  if (type === 'disposition-notification') {
+    const orig = normMsgId(field('original-message-id')) ?? normMsgId(returned()) ?? refs();
+    if (!orig) return null;
+    const disp = (field('disposition') ?? '').toLowerCase();
+    return { for: orig, kind: /\bdeleted\b/.test(disp) ? 'deleted' : 'read', by };
+  }
+  if (type === 'delivery-status') {
+    const envid = field('original-envelope-id');
+    const orig = (envid ? normMsgId(envid.replace(/\+([0-9A-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))) : null) ?? normMsgId(returned()) ?? refs();
+    if (!orig) return null;
+    const actions = [...raw.matchAll(/^action:[ \t]*(\w+)/gim)].map((m) => m[1]!.toLowerCase());
+    const kind: ReceiptKind = actions.includes('failed') ? 'failed' : actions.includes('delayed') ? 'delayed' : 'delivered';
+    return { for: orig, kind, by };
+  }
+  return null;
 }
 
 export interface ParsedBody {

@@ -206,6 +206,11 @@ export class EmailCore extends EventEmitter<CoreEvents> {
           else if (!['sent', 'drafts', 'trash', 'junk', 'all', 'flagged'].includes(folder.specialUse ?? ''))
             void this.saveAttachmentsForNew(ids).catch((e) => this.log('saving attachments failed', (e as Error).message));
         },
+        onReceipts: (folder, ids) => {
+          // Recorded in the receipts table, so the pill stays: the message itself goes to the trash.
+          if (folder.specialUse === 'trash') return;
+          void this.trash(ids).catch((e) => this.log('moving receipts to trash failed', (e as Error).message));
+        },
         log: this.log,
       });
       this.sessions.set(accountId, s);
@@ -621,7 +626,10 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     const built = await buildRaw(account, input, original);
     const pass = await this.secrets.get(secretKey(account.id, 'smtp'));
     if (!pass) throw new Error(`No SMTP password stored for account ${account.id}`);
-    const r = await smtpSend(account, pass, built.wire, built.envelope);
+    const r = await smtpSend(account, pass, built.wire, built.envelope, {
+      deliveryReceipt: input.requestDeliveryReceipt,
+      envid: built.messageId,
+    });
 
     let savedToSent = false;
     if (account.settings.saveSentCopy) {

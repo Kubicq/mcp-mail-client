@@ -9,6 +9,7 @@ import { FolderSelect } from './FolderSelect.js';
 import { api, onChange, type AccountView, type FolderView, type MessageSummary, type MessageView } from './api.js';
 import { FOLDER_LABEL, PRIORITY_LABEL, fmtDate, fmtSize, full, hue, initials, who } from './util.js';
 import { Tag, visibleTags } from './Tag.js';
+import { Receipts } from './Receipts.js';
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
 
@@ -454,6 +455,11 @@ export function Reader(p: {
       <div className="reader-scroll">
         <div className="subject-row">
           <h1 className="subject">{m.subject || '(bez předmětu)'}</h1>
+          {m.receipts?.length ? (
+            <div className="row-tags">
+              <Receipts receipts={m.receipts} long />
+            </div>
+          ) : null}
           {visibleTags(m.flags.keywords).length > 0 && (
             <div className="row-tags">
               {visibleTags(m.flags.keywords).map((k) => (

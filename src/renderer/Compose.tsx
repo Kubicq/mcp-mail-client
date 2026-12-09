@@ -56,6 +56,8 @@ export function Compose(p: {
   const [subject, setSubject] = useState(p.initial.subject);
   const [text, setText] = useState(p.initial.text ?? '');
   const [files, setFiles] = useState<NonNullable<SendInput['attachments']>>(p.initial.attachments ?? []);
+  const [readReceipt, setReadReceipt] = useState(!!p.initial.requestReadReceipt);
+  const [deliveryReceipt, setDeliveryReceipt] = useState(!!p.initial.requestDeliveryReceipt);
   const [busy, setBusy] = useState(false);
   const body = useRef<HTMLTextAreaElement>(null);
   const isReply = !!p.initial.replyToMessageId;
@@ -77,6 +79,8 @@ export function Compose(p: {
     text,
     html: undefined,
     attachments: files,
+    requestReadReceipt: readReceipt,
+    requestDeliveryReceipt: deliveryReceipt,
   });
 
   const send = async () => {
@@ -166,6 +170,12 @@ export function Compose(p: {
             Uložit koncept
           </button>
           <button onClick={async () => setFiles([...files, ...(await api.pickFiles())])}><PaperclipIcon /> Příloha</button>
+          <label className="receipt" title="Požádá poštovní program příjemce o potvrzení, že zprávu otevřel. Příjemce ho může odmítnout.">
+            <input type="checkbox" checked={readReceipt} onChange={(e) => setReadReceipt(e.target.checked)} /> Potvrzení o přečtení
+          </label>
+          <label className="receipt" title="Požádá poštovní server příjemce o potvrzení doručení (DSN). Funguje jen u serverů, které to podporují.">
+            <input type="checkbox" checked={deliveryReceipt} onChange={(e) => setDeliveryReceipt(e.target.checked)} /> Potvrzení o doručení
+          </label>
           <span className="grow" />
           <button className="link" onClick={close}>
             Zahodit

@@ -5,11 +5,13 @@ import {
   attachmentsFromStructure,
   detectSpecialUse,
   encodeKeyword,
+  isReportStructure,
   flagsFromSet,
   normAddresses,
   normMsgId,
   parseHeaderBlock,
   parseMsgIdList,
+  parseReceipt,
   parseSource,
   type BodyNode,
 } from '../mime/parse.js';
@@ -24,6 +26,8 @@ export interface SessionDeps {
   onChange: (c: Change) => void;
   /** New messages that arrived in a folder after its first sync (rules engine hook). */
   onNewMessages?: (folder: Folder, ids: number[]) => void;
+  /** Receipts just recorded (kept in the receipts table): the messages themselves may be cleared away. */
+  onReceipts?: (folder: Folder, ids: number[]) => void;
   log?: (msg: string, extra?: unknown) => void;
 }
 
@@ -241,6 +245,7 @@ export class AccountSession {
         report.updated += r.updated;
         report.removed += r.removed;
         if (r.addedIds.length && !r.initial) this.deps.onNewMessages?.(f, r.addedIds);
+        if (r.receiptIds.length) this.deps.onReceipts?.(f, r.receiptIds);
       } catch (e) {
         report.errors.push(`${f.path}: ${(e as Error).message}`);
       }
@@ -265,8 +270,8 @@ export class AccountSession {
   private async syncFolder(
     c: ImapFlow,
     folder: Folder,
-  ): Promise<{ added: number; updated: number; removed: number; addedIds: number[]; initial: boolean }> {
-    const res = { added: 0, updated: 0, removed: 0, addedIds: [] as number[], initial: false };
+  ): Promise<{ added: number; updated: number; removed: number; addedIds: number[]; receiptIds: number[]; initial: boolean }> {
+    const res = { added: 0, updated: 0, removed: 0, addedIds: [] as number[], receiptIds: [] as number[], initial: false };
     this.inSync.add(folder.path);
     const lock = await c.getMailboxLock(folder.path, { readOnly: true });
     try {
@@ -313,16 +318,27 @@ export class AccountSession {
         )) {
           batch.push(m);
         }
+        // Read receipts and delivery reports are small: read them now, so the ones that confirm a
+        // message of ours never show up (or notify) as mail of their own.
+        const reports = new Map<number, Buffer>();
+        const reportUids = batch.filter((m) => !local.has(m.uid) && isReportStructure(m.bodyStructure as BodyNode | undefined)).map((m) => m.uid);
+        if (reportUids.length) {
+          for await (const m of c.fetch(reportUids.join(','), { uid: true, source: true }, { uid: true })) if (m.source) reports.set(m.uid, m.source);
+        }
         for (const m of batch) {
           if (local.has(m.uid)) continue;
-          const id = this.store.insertMessage(this.toInsert(folder, m));
+          const source = reports.get(m.uid);
+          const receipt = source ? this.receiptOf(source) : null;
+          const id = this.store.insertMessage({ ...this.toInsert(folder, m), receipt });
+          if (source) await parseSource(source).then((b) => this.store.setBody(id, b), () => undefined);
           res.added++;
           // Only mail that arrived since the last sync counts as new (notifications, rules); the first
           // import and older mail filled in from the window do not.
           const fresh = !res.initial && m.uid > seenUid;
-          if (fresh) res.addedIds.push(id);
+          if (fresh && !receipt) res.addedIds.push(id);
+          if (receipt) res.receiptIds.push(id);
           topUid = Math.max(topUid, m.uid);
-          this.emit('message.added', id, { folder: folder.path, subject: m.envelope?.subject ?? '', fresh });
+          this.emit('message.added', id, { folder: folder.path, subject: m.envelope?.subject ?? '', fresh, ...(receipt ? { receipt: true } : {}) });
         }
       }
 
@@ -370,6 +386,18 @@ export class AccountSession {
       lock.release();
       this.inSync.delete(folder.path);
     }
+  }
+
+  /**
+   * The receipt to keep off the lists, or null to show the message as usual. Read and positive delivery
+   * receipts are hidden whenever they name a message; a failure report only when the failed message
+   * is ours, so a bounce of unknown origin stays visible.
+   */
+  private receiptOf(source: Buffer): MessageInsert['receipt'] {
+    const r = parseReceipt(source);
+    if (!r) return null;
+    if (r.kind === 'failed' && !this.store.hasMessageId(this.account.id, r.for)) return null;
+    return r;
   }
 
   private toInsert(folder: Folder, m: FetchMessageObject): MessageInsert {
