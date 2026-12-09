@@ -235,7 +235,9 @@ Pravidla aplikace provádí sama na každou **novou** zprávu v Doručených, i 
 - Podrobně: **Pokyny a pravidla → Pravidla pošty → + Nové pravidlo**:
   - **Když** platí všechny / kterákoli podmínka: *Od, Komu / Kopie, Předmět, Text zprávy, Má přílohu*
     s porovnáním *obsahuje, neobsahuje, je přesně, končí na*;
-  - **Pak:** přesunout do složky, označit jako přečtené, označit hvězdičkou, přidat štítek;
+  - **Pak:** přesunout do složky, označit jako přečtené, označit hvězdičkou, přidat štítek,
+    **uložit přílohy do složky** na disku (např. `P:\Faktury`, volitelně jen typy jako `pdf`);
+    ukládá se jen na počítači, kde ta složka existuje, stejný soubor se neuloží dvakrát a nic se nepřepíše;
   - **Po shodě už další pravidla nepoužívat** zastaví další pravidla pro tutéž zprávu.
 - **Vyzkoušet nanečisto** ukáže, na které zprávy v Doručených by pravidlo sedlo, aniž by cokoli změnilo.
 - **Použít na Doručené** pravidlo jednorázově provede na poště, která už v Doručených je.

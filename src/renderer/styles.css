@@ -1260,6 +1260,15 @@ textarea.mono {
   margin: 4px 0;
   align-items: center;
 }
+.rule-path {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.rule-path input {
+  flex: 1;
+  min-width: 0;
+}
 select.inline {
   width: auto;
   display: inline-block;

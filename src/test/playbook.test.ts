@@ -7,6 +7,10 @@ import { createMcpServer } from '../mcp/server.js';
 import { decideProposal } from '../core/agent.js';
 import { contactMatches, ruleMatches, validateRule, type MatchableMessage } from '../core/playbook.js';
 import { mailFixture, msg } from './fixtures.js';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { writeUnique } from '../core/core.js';
 
 let fx: Awaited<ReturnType<typeof mailFixture>>;
 
@@ -38,7 +42,14 @@ test('matching is case/diacritics-insensitive; domains via ends_with; contact sc
 
 test('rule validation keeps actions to a closed whitelist', () => {
   const err = validateRule({ name: 'x', match: 'all', conditions: [{ field: 'from', op: 'contains', value: 'a' }], actions: [{ type: 'forward', to: 'evil@x.cz' } as never] });
-  assert.match(err.join(), /type must be move, mark_read, flag or tag/);
+  assert.match(err.join(), /type must be move, mark_read, flag, tag or save_attachments/);
+  const save = (folder: string, ext?: string) =>
+    validateRule({ name: 'x', match: 'all', conditions: [{ field: 'from', op: 'contains', value: 'a' }], actions: [{ type: 'save_attachments', folder, ext }] }).join();
+  assert.equal(save('P:\\Faktury-Kovošrot', 'pdf'), '');
+  assert.equal(save('P:/Faktury-Kovošrot'), '');
+  assert.equal(save('\\\\nas\\faktury'), '');
+  assert.match(save('Faktury'), /full folder path/);
+  assert.match(save('P:\\Faktury', 'pdf, exe'), /never saved \(exe\)/);
   assert.match(validateRule({ name: 'x', match: 'all', conditions: [], actions: [{ type: 'flag' }] }).join(), /at least one condition/);
 });
 
@@ -208,4 +219,82 @@ test('habits: the user moving inbox mail is recorded; moving it back cancels it'
   await core.move([id], 'inbox');
   done();
   assert.equal(core.habits.stats().actions, before);
+});
+
+const withPdf = (id: string, from: string, subject: string) => `From: ${from}
+To: testuser@example.com
+Subject: ${subject}
+Message-ID: <${id}>
+Date: ${new Date().toUTCString()}
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="XYZ"
+
+--XYZ
+Content-Type: text/plain; charset=utf-8
+
+V příloze posíláme fakturu.
+--XYZ
+Content-Type: application/pdf; name="faktura 12/2026.pdf"
+Content-Disposition: attachment; filename="faktura 12/2026.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJcOkw7zDtsOfCg==
+--XYZ
+Content-Type: application/octet-stream; name="setup.exe"
+Content-Disposition: attachment; filename="setup.exe"
+Content-Transfer-Encoding: base64
+
+TVqQAAMAAAAEAAAA
+--XYZ--
+`;
+
+test('a rule saves PDF attachments into a folder on disk (only where it exists, never twice, no programs)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'faktury-'));
+  try {
+    const rule = fx.core.playbook.createRule(
+      {
+        name: 'Faktury Kovošrot na disk',
+        accountId: null,
+        match: 'all',
+        conditions: [{ field: 'from', op: 'ends_with', value: '@kovosrot.eu' }],
+        actions: [
+          { type: 'save_attachments', folder: dir, ext: 'pdf' },
+          { type: 'save_attachments', folder: join(dir, 'neexistuje'), ext: 'pdf' },
+          { type: 'move', folder: 'archive' },
+        ],
+      },
+      'vy',
+    );
+    await fx.inject(withPdf('f1@kovosrot.eu', 'Jan <elias@kovosrot.eu>', 'faktura nájem 12/2026'));
+    await fx.core.sync();
+    await new Promise((r) => setTimeout(r, 1500));
+    const files = readdirSync(dir);
+    assert.equal(files.length, 1, files.join());
+    assert.deepEqual(files, ['faktura 12_2026.pdf']);
+    assert.equal(readFileSync(join(dir, files[0]!)).subarray(0, 5).toString(), '%PDF-');
+    assert.equal(fx.core.search({ folder: 'archive', subject: 'faktura nájem' }).total, 1, 'moved after saving');
+
+    // Running the rule again does not make a copy of the same file.
+    const id = fx.core.search({ folder: 'archive', subject: 'faktura nájem' }).messages[0]!.id;
+    assert.deepEqual(await fx.core.saveAttachmentsByRules(id, [fx.core.playbook.getRule(rule.id)!]), []);
+    assert.equal(readdirSync(dir).length, 1);
+    fx.core.playbook.deleteRule(rule.id, 'vy');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('saving to disk never overwrites: same content skipped, other content numbered', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'unique-'));
+  try {
+    assert.equal(await writeUnique(dir, 'a.pdf', Buffer.from('1')), join(dir, 'a.pdf'));
+    assert.equal(await writeUnique(dir, 'a.pdf', Buffer.from('1')), null);
+    assert.equal(await writeUnique(dir, 'a.pdf', Buffer.from('2')), join(dir, 'a (2).pdf'));
+    assert.equal(await writeUnique(dir, '..\\..\\x:y?.pdf', Buffer.from('3')), join(dir, '_.._x_y_.pdf'));
+    writeFileSync(join(dir, 'b.pdf'), 'old');
+    assert.equal(await writeUnique(dir, 'b.pdf', Buffer.from('new')), join(dir, 'b (2).pdf'));
+    assert.equal(readFileSync(join(dir, 'b.pdf'), 'utf8'), 'old');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

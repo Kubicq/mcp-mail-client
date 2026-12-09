@@ -638,6 +638,11 @@ export function createMcpServer(core: EmailCore, opts: { client?: string } = {})
     z.object({ type: z.literal('mark_read') }),
     z.object({ type: z.literal('flag') }),
     z.object({ type: z.literal('tag'), tag: z.string() }),
+    z.object({
+      type: z.literal('save_attachments'),
+      folder: z.string().describe('Full folder path on the user\'s computer, e.g. "P:\\\\Faktury"; the rule saves only on computers where it exists'),
+      ext: z.string().optional().describe('Only these extensions, e.g. "pdf" or "pdf, xml"; omit for all (programs and scripts are never saved)'),
+    }),
   ]);
   const proposed = (p: { id: number; kind: string; op: string }) => ({
     status: 'pending_approval',

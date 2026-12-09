@@ -1,12 +1,13 @@
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { Database } from './db/database.js';
 import { Store } from './store.js';
 import { AiStore, type Annotation, type AnnotationPatch } from './ai-store.js';
 import { Agent } from './agent.js';
-import { PlaybookStore, ruleMatches, type MatchableMessage, type Rule, type RuleInput } from './playbook.js';
+import { PlaybookStore, ruleMatches, extList, UNSAFE_EXT, type MatchableMessage, type Rule, type RuleInput } from './playbook.js';
 import { stripQuoted } from './extract.js';
 import { HabitStore, actionFor, type RecordedAction } from './habits.js';
 import { RemoteImageStore, type RemoteImagePermission } from './remote-images.js';
@@ -66,6 +67,41 @@ export function sharedPrefs(a: Account): SharedAccountPrefs {
     messageFormat: a.settings.messageFormat,
     trashRetentionDays: a.settings.trashRetentionDays,
   };
+}
+
+/**
+ * Write a file into a folder under a safe name (slashes and characters Windows refuses become "_"). A file with
+ * the same name and content already there: nothing is written (null). The same name, other content:
+ * "name (2).pdf", "name (3).pdf", … Never overwrites anything.
+ */
+export async function writeUnique(dir: string, name: string, content: Buffer): Promise<string | null> {
+  const clean =
+    name
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+      .replace(/^[\s.]+|[\s.]+$/g, '')
+      .slice(0, 180) || 'priloha';
+  const ext = extname(clean);
+  const stem = clean.slice(0, clean.length - ext.length);
+  for (let n = 1; n < 1000; n++) {
+    const path = join(dir, n === 1 ? clean : `${stem} (${n})${ext}`);
+    const old = await readFile(path).catch(() => null);
+    if (old) {
+      if (old.equals(content)) return null;
+      continue;
+    }
+    try {
+      // "wx": fails if another computer or process created the file in the meantime.
+      await writeFile(path, content, { flag: 'wx' });
+      return path;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') {
+        n--;
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error(`Too many files named ${clean}`);
 }
 
 export function defaultDataDir(): string {
@@ -167,6 +203,8 @@ export class EmailCore extends EventEmitter<CoreEvents> {
         onChange: (c) => this.emit('change', c),
         onNewMessages: (folder, ids) => {
           if (folder.specialUse === 'inbox') void this.applyRules(ids).catch((e) => this.log('rules failed', (e as Error).message));
+          else if (!['sent', 'drafts', 'trash', 'junk', 'all', 'flagged'].includes(folder.specialUse ?? ''))
+            void this.saveAttachmentsForNew(ids).catch((e) => this.log('saving attachments failed', (e as Error).message));
         },
         log: this.log,
       });
@@ -882,6 +920,59 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     return { from: d.from, to: d.to, cc: d.cc, subject: d.subject, text: d.text, hasAttachments: d.hasAttachments, accountId: d.accountId, folderSpecialUse: d.folderSpecialUse };
   }
 
+  /**
+   * The "save attachments to a folder" actions of these rules, for one message. A folder that does not
+   * exist on this computer is skipped (rules are shared by every computer; P:\… may be only at the
+   * office). Inline pictures, programs and scripts are never saved; a file already there with the same
+   * content is not saved twice, a different one with the same name gets " (2)".
+   */
+  async saveAttachmentsByRules(id: number, rules: Rule[]): Promise<string[]> {
+    const saved: string[] = [];
+    const actions = rules.flatMap((r) => r.actions.filter((a) => a.type === 'save_attachments').map((a) => ({ a, r })));
+    if (!actions.length) return saved;
+    const d = this.store.getDetail(id);
+    if (!d) return saved;
+    for (const { a, r } of actions) {
+      if (a.type !== 'save_attachments') continue;
+      const dir = a.folder.trim();
+      const isDir = await stat(dir).then((s) => s.isDirectory()).catch(() => false);
+      if (!isDir) {
+        this.log(`rule "${r.name}": folder ${dir} is not on this computer, attachments not saved`);
+        continue;
+      }
+      const exts = extList(a.ext);
+      for (const att of d.attachments) {
+        const ext = extname(att.filename).slice(1).toLowerCase();
+        if (att.inline && att.contentId && att.contentType.toLowerCase().startsWith('image/')) continue;
+        if (UNSAFE_EXT.has(ext) || (exts.length && !exts.includes(ext))) continue;
+        try {
+          const file = await this.getAttachment(att.id);
+          const path = await writeUnique(dir, att.filename || `priloha.${ext || 'bin'}`, file.content);
+          if (path) saved.push(path);
+        } catch (e) {
+          this.log(`rule "${r.name}": saving ${att.filename} to ${dir} failed`, (e as Error).message);
+        }
+      }
+    }
+    if (saved.length) this.emit('change', this.store.recordChange('attachments.saved', d.accountId, id, { paths: saved, subject: d.subject }));
+    return saved;
+  }
+
+  /**
+   * New mail in a folder other than the inbox (e.g. moved to "Faktury" by a rule on another computer
+   * before this one saw it in the inbox): only the "save attachments" actions run here.
+   */
+  async saveAttachmentsForNew(ids: number[]): Promise<void> {
+    for (const id of ids) {
+      const m = this.matchable(id);
+      if (!m) continue;
+      const rules = this.playbook
+        .listRules({ enabledOnly: true, accountId: m.accountId })
+        .filter((r) => r.actions.some((a) => a.type === 'save_attachments') && ruleMatches(r, m));
+      if (rules.length) await this.saveAttachmentsByRules(id, rules).catch((e) => this.log('saving attachments failed', (e as Error).message));
+    }
+  }
+
   /** Execute the actions of the rules that matched one message: flags/tags first, then at most one move. */
   private async runActions(id: number, matched: Rule[]): Promise<void> {
     const flags: FlagChange & { addKeywords: string[] } = { addKeywords: [] };
@@ -894,6 +985,8 @@ export class EmailCore extends EventEmitter<CoreEvents> {
         else if (a.type === 'move' && !move) move = { folder: a.folder, rule: r };
       }
     }
+    // Attachments are saved first: the message is still where it was found.
+    await this.saveAttachmentsByRules(id, matched);
     const names = matched.map((r) => `„${r.name}“`).join(', ');
     const agent = new Agent(this, 'user', `pravidlo ${names}`);
     if (flags.seen || flags.flagged || flags.addKeywords.length) {

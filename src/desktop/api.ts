@@ -285,6 +285,11 @@ export function createApi(
       ]
         .filter(([p]) => existsSync(p!))
         .map(([path, label]) => ({ path: path!, label: label! })),
+    /** A folder on disk for a rule that saves attachments (e.g. P:\Faktury). */
+    pickRuleFolder: async () => {
+      const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()!, { properties: ['openDirectory', 'createDirectory'], title: 'Složka pro ukládání příloh' });
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
     pickSyncFolder: async () => {
       const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()!, { properties: ['openDirectory', 'createDirectory'], title: 'Složka pro synchronizaci' });
       return r.canceled ? null : (r.filePaths[0] ?? null);

@@ -28,6 +28,7 @@ const ACTION_LABEL: Record<RuleAction['type'], string> = {
   mark_read: 'Označit jako přečtené',
   flag: 'Označit hvězdičkou',
   tag: 'Přidat štítek',
+  save_attachments: 'Uložit přílohy do složky',
 };
 
 const folderLabel = (f: string) => FOLDER_LABEL[f] ?? f;
@@ -43,7 +44,15 @@ export function ruleText(r: Pick<Rule, 'match' | 'conditions' | 'actions' | 'acc
     .map((c) => (c.field === 'has_attachment' ? `${c.value === 'yes' ? 'má' : 'nemá'} přílohu` : `${FIELD_LABEL[c.field]} ${OP_LABEL[c.op]} „${c.value}“`))
     .join(r.match === 'any' ? ' nebo ' : ' a ');
   const act = r.actions
-    .map((a) => (a.type === 'move' ? `přesunout do ${folderLabel(a.folder)}` : a.type === 'tag' ? `štítek ${a.tag}` : ACTION_LABEL[a.type].toLowerCase()))
+    .map((a) =>
+      a.type === 'move'
+        ? `přesunout do ${folderLabel(a.folder)}`
+        : a.type === 'tag'
+          ? `štítek ${a.tag}`
+          : a.type === 'save_attachments'
+            ? `uložit ${a.ext?.trim() ? `přílohy ${a.ext.trim()}` : 'přílohy'} do ${a.folder}`
+            : ACTION_LABEL[a.type].toLowerCase(),
+    )
     .join(', ');
   const acc = r.accountId ? ` (jen ${accounts.find((a) => a.id === r.accountId)?.name ?? r.accountId})` : '';
   return { when: `Když ${cond}${acc}`, then: `→ ${act}${r.stop ? ', dál nepokračovat' : ''}` };
@@ -342,7 +351,16 @@ function RuleEditor({
             value={a.type}
             onChange={(e) => {
               const t = e.target.value as RuleAction['type'];
-              setAct(i, t === 'move' ? { type: 'move', folder: 'archive' } : t === 'tag' ? { type: 'tag', tag: '' } : { type: t });
+              setAct(
+                i,
+                t === 'move'
+                  ? { type: 'move', folder: 'archive' }
+                  : t === 'tag'
+                    ? { type: 'tag', tag: '' }
+                    : t === 'save_attachments'
+                      ? { type: 'save_attachments', folder: '', ext: 'pdf' }
+                      : { type: t },
+              );
             }}
           >
             {Object.entries(ACTION_LABEL).map(([k, v]) => (
@@ -362,8 +380,26 @@ function RuleEditor({
             />
           )}
           {a.type === 'tag' && <input value={a.tag} onChange={(e) => setAct(i, { type: 'tag', tag: e.target.value })} placeholder="štítek" />}
-          {a.type !== 'move' && a.type !== 'tag' && <span />}
-          <span />
+          {a.type === 'save_attachments' && (
+            <span className="rule-path">
+              <input value={a.folder} onChange={(e) => setAct(i, { ...a, folder: e.target.value })} placeholder="P:\Faktury" title="Složka na disku. Ukládá se jen na počítači, kde tahle složka je." />
+              <button
+                type="button"
+                onClick={async () => {
+                  const p = await guard(api.pickRuleFolder());
+                  if (p) setAct(i, { ...a, folder: p });
+                }}
+              >
+                Vybrat…
+              </button>
+            </span>
+          )}
+          {a.type !== 'move' && a.type !== 'tag' && a.type !== 'save_attachments' && <span />}
+          {a.type === 'save_attachments' ? (
+            <input value={a.ext ?? ''} onChange={(e) => setAct(i, { ...a, ext: e.target.value })} placeholder="jen typy, např. pdf (prázdné = vše)" title="Jen soubory s touto příponou; víc oddělte čárkou" />
+          ) : (
+            <span />
+          )}
           <button className="icon" aria-label="Odebrat akci" disabled={f.actions.length < 2} onClick={() => setF({ ...f, actions: f.actions.filter((_, j) => j !== i) })}>
             ×
           </button>

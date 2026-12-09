@@ -56,7 +56,25 @@ export type RuleAction =
   | { type: 'move'; folder: string }
   | { type: 'mark_read' }
   | { type: 'flag' }
-  | { type: 'tag'; tag: string };
+  | { type: 'tag'; tag: string }
+  /**
+   * Save the message's attachments into a folder on this computer's disk (e.g. P:\Faktury). Only on
+   * computers where that folder exists (rules are shared by every computer); `ext` limits the files
+   * by extension ("pdf", "pdf, xml"); empty = every attachment except programs and scripts.
+   */
+  | { type: 'save_attachments'; folder: string; ext?: string };
+
+/** Attachment types a rule never writes to disk, whatever `ext` says: programs and scripts. */
+export const UNSAFE_EXT = new Set(
+  'exe com scr pif bat cmd ps1 psm1 vbs vbe js jse wsf wsh hta msi msp lnk dll cpl jar reg inf sys appx msix'.split(' '),
+);
+
+/** Extensions from a save_attachments action ("pdf, .XML" → ["pdf", "xml"]); empty = any. */
+export const extList = (ext: string | undefined) =>
+  (ext ?? '')
+    .split(/[\s,;]+/)
+    .map((e) => e.replace(/^\*?\./, '').trim().toLowerCase())
+    .filter(Boolean);
 
 export interface Rule {
   id: number;
@@ -158,7 +176,14 @@ export function validateRule(r: Partial<RuleInput>, partial = false): string[] {
     else
       r.actions.forEach((a, i) => {
         // The action list is a closed whitelist on purpose: no forwarding, no permanent deletion.
-        if (!['move', 'mark_read', 'flag', 'tag'].includes(a.type)) err.push(`action ${i + 1}: type must be move, mark_read, flag or tag`);
+        if (!['move', 'mark_read', 'flag', 'tag', 'save_attachments'].includes(a.type)) err.push(`action ${i + 1}: type must be move, mark_read, flag, tag or save_attachments`);
+        if (a.type === 'save_attachments') {
+          const f = a.folder?.trim() ?? '';
+          // A full path on this computer: a drive (P:\…), a network share (\\server\…) or /…
+          if (!/^([a-zA-Z]:[\\/]|\\\\[^\\]+\\[^\\]+|\/)/.test(f)) err.push(`action ${i + 1}: save_attachments needs a full folder path, e.g. P:\\Faktury`);
+          const bad = extList(a.ext).filter((e) => UNSAFE_EXT.has(e));
+          if (bad.length) err.push(`action ${i + 1}: programs and scripts are never saved (${bad.join(', ')})`);
+        }
         if (a.type === 'move' && !a.folder?.trim()) err.push(`action ${i + 1}: move needs folder`);
         if (a.type === 'tag' && !a.tag?.trim()) err.push(`action ${i + 1}: tag needs tag`);
       });

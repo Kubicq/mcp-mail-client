@@ -182,7 +182,9 @@ export type ChangeKind =
   | 'message.sent'
   | 'playbook.updated'
   | 'annotation.updated'
-  | 'settings.updated';
+  | 'settings.updated'
+  /** A rule saved attachments to a folder on disk (data.paths). */
+  | 'attachments.saved';
 
 export interface Change {
   seq: number;
