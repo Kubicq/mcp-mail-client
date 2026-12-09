@@ -240,7 +240,8 @@ Pravidla aplikace provádí sama na každou **novou** zprávu v Doručených, i 
     ukládá se jen na počítači, kde ta složka existuje, stejný soubor se neuloží dvakrát a nic se nepřepíše;
   - **Po shodě už další pravidla nepoužívat** zastaví další pravidla pro tutéž zprávu.
 - **Vyzkoušet nanečisto** ukáže, na které zprávy v Doručených by pravidlo sedlo, aniž by cokoli změnilo.
-- **Použít na Doručené** pravidlo jednorázově provede na poště, která už v Doručených je.
+- **Použít na Doručené** pravidlo jednorázově provede na poště, která už v Doručených je. Když pravidlo
+  ukládá přílohy a zároveň přesouvá do složky, uloží přílohy i ze starších zpráv, které už v té složce jsou.
 - U pravidla vidíš, kolikrát se použilo a kdy naposledy. Každou verzi najdeš v **Historii** a můžeš ji obnovit.
 - **Exportovat / Importovat** uloží pokyny i pravidla do souboru JSON (záloha, přenos na jiný počítač).
 

@@ -278,6 +278,16 @@ test('a rule saves PDF attachments into a folder on disk (only where it exists, 
     const id = fx.core.search({ folder: 'archive', subject: 'faktura nájem' }).messages[0]!.id;
     assert.deepEqual(await fx.core.saveAttachmentsByRules(id, [fx.core.playbook.getRule(rule.id)!]), []);
     assert.equal(readdirSync(dir).length, 1);
+
+    // Older invoices already moved to the rule's folder: "Použít na Doručené" saves them too, and
+    // says which folder this computer does not have.
+    rmSync(join(dir, files[0]!));
+    const run = await fx.core.runRuleOnInbox(rule.id);
+    assert.equal(run.saved, 1);
+    assert.equal(run.savedFrom, 1);
+    assert.deepEqual(run.missingFolders, [join(dir, 'neexistuje')]);
+    assert.deepEqual(readdirSync(dir), ['faktura 12_2026.pdf']);
+    assert.equal(fx.core.search({ folder: 'archive', subject: 'faktura nájem' }).total, 1, 'left where it was');
     fx.core.playbook.deleteRule(rule.id, 'vy');
   } finally {
     rmSync(dir, { recursive: true, force: true });

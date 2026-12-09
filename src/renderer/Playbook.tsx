@@ -473,9 +473,17 @@ function Rules({ accounts, folders, guard }: { accounts: AccountView[]; folders:
                 }}>Vyzkoušet</button>
                 <button
                   onClick={async () => {
-                    if (!confirm(`Použít pravidlo „${r.name}“ na zprávy, které už jsou v Doručených?`)) return;
+                    const save = r.actions.find((a) => a.type === 'save_attachments');
+                    const move = r.actions.find((a) => a.type === 'move');
+                    const also = save && move?.type === 'move' ? ` Přílohy uloží i ze zpráv, které už jsou ve složce ${folderLabel(move.folder)} (ty zůstanou, jak jsou).` : '';
+                    if (!confirm(`Použít pravidlo „${r.name}“ na zprávy, které už jsou v Doručených?${also}`)) return;
                     const res = await guard(api.runRuleOnInbox(r.id));
-                    if (res) alert(`Pravidlo použito na ${res.matched} zpráv.`);
+                    if (res)
+                      alert(
+                        `Pravidlo použito na ${res.matched} zpráv v Doručených.` +
+                          (save ? ` Uloženo příloh: ${res.saved}${res.savedFrom ? ` (z toho ze ${res.savedFrom} starších zpráv ve složce ${move?.type === 'move' ? folderLabel(move.folder) : ''})` : ''}. Soubory, které už ve složce byly, se znovu neukládají.` : '') +
+                          (res.missingFolders.length ? `\n\nSložka ${res.missingFolders.join(', ')} na tomhle počítači není, sem se nic neuložilo. Použijte pravidlo na počítači, kde ta složka je.` : ''),
+                      );
                     reload();
                   }}
                 >

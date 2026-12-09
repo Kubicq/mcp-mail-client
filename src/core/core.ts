@@ -974,7 +974,8 @@ export class EmailCore extends EventEmitter<CoreEvents> {
   }
 
   /** Execute the actions of the rules that matched one message: flags/tags first, then at most one move. */
-  private async runActions(id: number, matched: Rule[]): Promise<void> {
+  /** Returns how many attachments were saved to disk. */
+  private async runActions(id: number, matched: Rule[]): Promise<number> {
     const flags: FlagChange & { addKeywords: string[] } = { addKeywords: [] };
     let move: { folder: string; rule: Rule } | null = null;
     for (const r of matched) {
@@ -986,21 +987,23 @@ export class EmailCore extends EventEmitter<CoreEvents> {
       }
     }
     // Attachments are saved first: the message is still where it was found.
-    await this.saveAttachmentsByRules(id, matched);
+    const saved = await this.saveAttachmentsByRules(id, matched);
     const names = matched.map((r) => `„${r.name}“`).join(', ');
     const agent = new Agent(this, 'user', `pravidlo ${names}`);
     if (flags.seen || flags.flagged || flags.addKeywords.length) {
       await agent.setFlags([id], { seen: flags.seen, flagged: flags.flagged, addKeywords: flags.addKeywords.length ? flags.addKeywords : undefined });
     }
     if (move) await new Agent(this, 'user', `pravidlo „${move.rule.name}“`).move([id], move.folder);
+    return saved.length;
   }
 
   /**
    * Run the enabled rules on newly arrived messages (called automatically for new INBOX mail).
    * Rules run in order; a rule with `stop` ends the evaluation for that message.
    */
-  async applyRules(ids: number[], opts: { onlyRuleId?: number } = {}): Promise<{ matched: number; byRule: Record<number, number> }> {
+  async applyRules(ids: number[], opts: { onlyRuleId?: number } = {}): Promise<{ matched: number; byRule: Record<number, number>; saved: number }> {
     const byRule: Record<number, number> = {};
+    let saved = 0;
     let matchedMessages = 0;
     for (const id of ids) {
       const m = this.matchable(id);
@@ -1016,14 +1019,14 @@ export class EmailCore extends EventEmitter<CoreEvents> {
       matchedMessages++;
       for (const r of hit) byRule[r.id] = (byRule[r.id] ?? 0) + 1;
       try {
-        await this.runActions(id, hit);
+        saved += await this.runActions(id, hit);
       } catch (e) {
         this.log(`rule action failed for message ${id}`, (e as Error).message);
       }
     }
     for (const [rid, n] of Object.entries(byRule)) this.playbook.recordHit(Number(rid), n);
     if (matchedMessages) this.playbookChanged('rule.hits');
-    return { matched: matchedMessages, byRule };
+    return { matched: matchedMessages, byRule, saved };
   }
 
   /** Dry run: which messages in a folder (default the inbox) would a rule match? Nothing is changed. */
@@ -1040,15 +1043,41 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     };
   }
 
-  /** Apply one saved rule to the messages already in the inbox (user-triggered). */
-  async runRuleOnInbox(ruleId: number) {
+  /**
+   * Apply one saved rule to the messages already in the inbox (user-triggered). A rule that saves
+   * attachments and moves mail elsewhere also saves them from the mail it moved there earlier (e.g.
+   * older invoices already in "Faktury"); that folder is only read, nothing in it is changed.
+   */
+  async runRuleOnInbox(ruleId: number): Promise<{ matched: number; byRule: Record<number, number>; saved: number; savedFrom: number; missingFolders: string[] }> {
     const rule = this.playbook.getRule(ruleId);
     if (!rule) throw new Error(`Rule ${ruleId} not found`);
     const { messages } = this.store.search({ accountId: rule.accountId ?? undefined, folder: 'inbox', limit: 500 });
-    return this.applyRules(
+    const res = await this.applyRules(
       messages.map((m) => m.id),
       { onlyRuleId: ruleId },
     );
+    let saved = res.saved;
+    let savedFrom = 0;
+    const target = rule.actions.find((a) => a.type === 'move');
+    if (target?.type === 'move' && rule.actions.some((a) => a.type === 'save_attachments')) {
+      const moved = new Set(messages.map((m) => m.id));
+      const { messages: there } = this.store.search({ accountId: rule.accountId ?? undefined, folder: target.folder, hasAttachment: true, limit: 500 });
+      for (const s of there) {
+        if (moved.has(s.id)) continue;
+        const m = this.matchable(s.id);
+        if (!m || !ruleMatches(rule, m)) continue;
+        const n = (await this.saveAttachmentsByRules(s.id, [rule]).catch(() => [])).length;
+        saved += n;
+        if (n) savedFrom++;
+      }
+    }
+    // Folders this computer does not have (rules are shared; P:\… may be only at the office).
+    const missingFolders: string[] = [];
+    for (const a of rule.actions) {
+      if (a.type !== 'save_attachments') continue;
+      if (!(await stat(a.folder.trim()).then((s) => s.isDirectory()).catch(() => false))) missingFolders.push(a.folder.trim());
+    }
+    return { ...res, saved, savedFrom, missingFolders };
   }
 
   /**
