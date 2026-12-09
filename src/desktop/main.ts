@@ -147,8 +147,8 @@ interface PopupButton {
  * Show a Windows notification; a click brings the app to the front and opens the message or page.
  * Buttons act right away without opening the app.
  */
-function popup(title: string, body: string, open: { messageId?: number; view?: 'approvals' | 'notes' }, buttons: PopupButton[] = []) {
-  const n = new Notification({ title, body, actions: buttons.map((b) => ({ type: 'button' as const, text: b.text })) });
+function popup(title: string, body: string, open: { messageId?: number; view?: 'approvals' | 'notes' }, buttons: PopupButton[] = [], icon?: Electron.NativeImage) {
+  const n = new Notification({ title, body, ...(icon && !icon.isEmpty() ? { icon } : {}), actions: buttons.map((b) => ({ type: 'button' as const, text: b.text })) });
   n.on('action', (e, index) => {
     live.splice(live.indexOf(n) >>> 0, 1);
     const b = buttons[(e as unknown as { actionIndex?: number }).actionIndex ?? index];
@@ -169,6 +169,50 @@ function popup(title: string, body: string, open: { messageId?: number; view?: '
   n.show();
 }
 
+/**
+ * The sender's picture for a notification, as the app shows it: their own picture or the company
+ * logo, else colored initials. Drawn by the app window (it also draws SVG logos, which Electron's
+ * images cannot), round and 96 px; undefined when there is no window to draw it.
+ */
+async function senderIcon(from: { name?: string; address: string } | null | undefined): Promise<Electron.NativeImage | undefined> {
+  if (!from?.address || !win || win.isDestroyed()) return undefined;
+  const address = from.address.trim().toLowerCase();
+  let pic: string | null = null;
+  try {
+    pic = core.avatars.forAddresses([address])[address] ?? null;
+  } catch {
+    /* initials then */
+  }
+  const words = (from.name || address).replace(/<.*>/, '').trim().split(/\s+/);
+  const letters = ((words[0]?.[0] ?? '') + (words[1]?.[0] ?? '')).toUpperCase() || '?';
+  let hue = 0;
+  for (const c of address) hue = (hue * 31 + c.charCodeAt(0)) % 360;
+  const script = `(async (pic, letters, hue) => {
+    const S = 96, c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.beginPath(); g.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2); g.clip();
+    const img = pic && (await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = pic; }));
+    if (img) {
+      g.fillStyle = '#fff'; g.fillRect(0, 0, S, S);
+      const k = Math.min(S / (img.naturalWidth || S), S / (img.naturalHeight || S));
+      const w = (img.naturalWidth || S) * k, h = (img.naturalHeight || S) * k;
+      g.drawImage(img, (S - w) / 2, (S - h) / 2, w, h);
+    } else {
+      g.fillStyle = 'hsl(' + hue + ' 55% 52%)'; g.fillRect(0, 0, S, S);
+      g.fillStyle = '#fff'; g.font = '600 40px "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(letters, S / 2, S / 2 + 2);
+    }
+    return c.toDataURL('image/png');
+  })(${JSON.stringify(pic)}, ${JSON.stringify(letters)}, ${hue})`;
+  try {
+    const url = (await Promise.race([win.webContents.executeJavaScript(script, true), new Promise((r) => setTimeout(() => r(null), 3000))])) as string | null;
+    return url ? nativeImage.createFromDataURL(url) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Desktop notifications for new inbox mail (batched) and for sends waiting for approval. */
 function notifier() {
   let pending: { id: number; subject: string }[] = [];
@@ -183,30 +227,59 @@ function notifier() {
     pending.push({ id: Number(c.entityId), subject: String(c.data['subject'] ?? '') });
     if (timer) return;
     timer = setTimeout(() => {
-      const n = pending.length;
-      if (!win?.isFocused()) {
-        // A click opens the newest of them.
-        const newest = pending[pending.length - 1]!;
-        const ids = pending.map((p) => p.id).filter(Boolean);
-        const a = userApi;
-        const buttons: PopupButton[] = !a
-          ? []
-          : n === 1
-            ? [
-                { text: 'Archivovat', run: () => a.move(ids, 'archive') },
-                { text: 'Přečteno', run: () => a.setFlags(ids, { seen: true }) },
-                { text: 'Smazat', run: () => a.move(ids, 'trash') },
-              ]
-            : [
-                { text: 'Vše přečteno', run: () => a.setFlags(ids, { seen: true }) },
-                { text: 'Archivovat vše', run: () => a.move(ids, 'archive') },
-              ];
-        popup(n === 1 ? 'Nový e-mail' : n < 5 ? `${n} nové e-maily` : `${n} nových e-mailů`, pending.slice(-3).reverse().map((p) => p.subject).join('\n'), { messageId: newest.id || undefined }, buttons);
-      }
+      const batch = pending;
       pending = [];
       timer = null;
+      if (win?.isFocused()) return;
+      void show(batch).catch((e: Error) => console.log('notification failed', e.message));
     }, 1500);
   };
+
+  async function show(batch: { id: number; subject: string }[]) {
+    const n = batch.length;
+    // Who sent each one (the summary is in the store by now); the subject from the change as a fallback.
+    const mails = batch.map((p) => {
+      let m: ReturnType<typeof core.store.getSummary>;
+      try {
+        m = p.id ? core.store.getSummary(p.id) : undefined;
+      } catch {
+        m = undefined;
+      }
+      return { id: p.id, subject: m?.subject || p.subject || '(bez předmětu)', from: m?.from };
+    });
+    // A click opens the newest of them.
+    const newest = mails[mails.length - 1]!;
+    const ids = mails.map((p) => p.id).filter(Boolean);
+    const who = (f: (typeof mails)[number]['from']) => f?.name || f?.address || '';
+    const senders = [...new Set(mails.map((m) => who(m.from)).filter(Boolean))];
+    // One sender: their picture and name on top; several: the newest one's picture, names per line.
+    const title = n === 1 || senders.length === 1 ? senders[0] || 'Nový e-mail' : n < 5 ? `${n} nové e-maily` : `${n} nových e-mailů`;
+    const body =
+      n === 1
+        ? newest.subject
+        : senders.length === 1
+          ? [n < 5 ? `${n} nové e-maily` : `${n} nových e-mailů`, ...mails.slice(-2).reverse().map((m) => m.subject)].join('\n')
+          : mails
+              .slice(-3)
+              .reverse()
+              .map((m) => (who(m.from) ? `${who(m.from)}: ${m.subject}` : m.subject))
+              .join('\n');
+    const icon = await senderIcon(newest.from);
+    const a = userApi;
+    const buttons: PopupButton[] = !a
+      ? []
+      : n === 1
+        ? [
+            { text: 'Archivovat', run: () => a.move(ids, 'archive') },
+            { text: 'Přečteno', run: () => a.setFlags(ids, { seen: true }) },
+            { text: 'Smazat', run: () => a.move(ids, 'trash') },
+          ]
+        : [
+            { text: 'Vše přečteno', run: () => a.setFlags(ids, { seen: true }) },
+            { text: 'Archivovat vše', run: () => a.move(ids, 'archive') },
+          ];
+    popup(title, body, { messageId: newest.id || undefined }, buttons, icon);
+  }
 }
 
 /**
