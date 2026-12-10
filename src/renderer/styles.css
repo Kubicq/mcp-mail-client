@@ -1018,6 +1018,54 @@ body.resizing-y * {
   font-size: 13px;
   margin: 16px 0 8px;
 }
+.settings-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: -6px 0 8px;
+  font-size: 12px;
+}
+.chapter {
+  padding: 0;
+}
+.chapter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 18px 4px 8px;
+}
+.chapter-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 6px;
+  border: none;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.chapter-toggle h2 {
+  margin: 0;
+}
+.chapter-toggle .chevron {
+  display: inline-block;
+  width: 12px;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.chapter.open .chapter-toggle .chevron {
+  transform: rotate(90deg);
+}
+.chapter-toggle:hover h2 {
+  color: var(--accent);
+}
+.chapter-body {
+  padding: 4px 18px 16px;
+}
 .card-head {
   display: flex;
   justify-content: space-between;

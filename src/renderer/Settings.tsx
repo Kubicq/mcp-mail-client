@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api, type AccountView } from './api.js';
 import { TRASH_RETENTION } from './util.js';
 import { DEFAULT_LAYOUT, setLayout, useLayout } from './layout.js';
@@ -6,6 +6,45 @@ import type { AiPermissionLevel } from '../core/types.js';
 import { getTheme, setTheme, type ThemeMode } from './theme.js';
 import { HtmlBody } from './Reader.js';
 import { ACTIONS, comboLabel, comboOf, effective, normCombo, useShortcuts } from './shortcuts.js';
+
+const OPEN_KEY = (id: string) => `settings.open.${id}`;
+/** Chapters open by default; the rest start folded. What the user opens or folds is remembered. */
+const OPEN_BY_DEFAULT = new Set(['accounts']);
+const CHAPTERS = ['accounts', 'mcp', 'appearance', 'shortcuts', 'sync', 'habits', 'avatars', 'about'];
+const isOpen = (id: string) => {
+  const v = localStorage.getItem(OPEN_KEY(id));
+  return v === null ? OPEN_BY_DEFAULT.has(id) : v === '1';
+};
+const openListeners = new Set<() => void>();
+
+/** Open (or fold) a chapter of the settings, e.g. "about" from the update notice. */
+export function openChapter(id: string, open = true) {
+  localStorage.setItem(OPEN_KEY(id), open ? '1' : '0');
+  for (const l of openListeners) l();
+}
+
+/** A foldable chapter of the settings: the header (title, optional buttons) toggles the content. */
+function Chapter(p: { id: string; title: ReactNode; extra?: ReactNode; className?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(() => isOpen(p.id));
+  useEffect(() => {
+    const l = () => setOpen(isOpen(p.id));
+    openListeners.add(l);
+    return () => void openListeners.delete(l);
+  }, [p.id]);
+  return (
+    <div className={`card chapter ${open ? 'open' : ''} ${p.className ?? ''}`} id={p.id}>
+      <div className="chapter-head">
+        <button className="chapter-toggle" aria-expanded={open} onClick={() => openChapter(p.id, !open)}>
+          <span className="chevron">▸</span>
+          <h2>{p.title}</h2>
+        </button>
+        {open && p.extra}
+      </div>
+      {open && <div className="chapter-body">{p.children}</div>}
+    </div>
+  );
+}
+
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
 
@@ -383,8 +422,7 @@ function McpCard({ guard }: { guard: Guard }) {
   if (!info) return null;
   const copy = (s: string) => void navigator.clipboard.writeText(s);
   return (
-    <div className="card">
-      <h2>Připojení AI (MCP)</h2>
+    <Chapter id="mcp" title="Připojení AI (MCP)">
       <p>
         Stav: {info.url && !info.error ? <span className="ok">● běží na {info.url}</span> : <span className="warn">● {info.error ?? 'neběží'}</span>}
       </p>
@@ -421,7 +459,7 @@ function McpCard({ guard }: { guard: Guard }) {
         <pre>{reveal ? info.claudeCodeHttp : info.claudeCodeHttp.replace(info.token, '••••••••')}</pre>
       </div>
       <p className="hint">Stdio varianta se připojí k této běžící aplikaci, takže AI vidí stejná data a stejné změny jako vy.</p>
-    </div>
+    </Chapter>
   );
 }
 
@@ -442,10 +480,9 @@ function AboutCard({ guard }: { guard: Guard }) {
   const open = (url: string) => void guard(api.openExternal(url));
   const built = info.builtAt ? new Date(info.builtAt).toLocaleString('cs-CZ', { dateStyle: 'long', timeStyle: 'short' }) : '–';
   return (
-    <div className="card about" id="about">
+    <Chapter id="about" className="about" title="O aplikaci">
       <div className="card-head">
         <div>
-          <h2>O aplikaci</h2>
           <div className="about-title">
             <strong>{info.name}</strong> <span className="pill">verze {info.version}</span>
             {!info.packaged && <span className="pill">spuštěno ze zdrojového kódu</span>}
@@ -519,7 +556,7 @@ function AboutCard({ guard }: { guard: Guard }) {
           Electron {info.runtime.electron} · Chromium {info.runtime.chromium} · Node {info.runtime.node} · {info.runtime.os}
         </dd>
       </dl>
-    </div>
+    </Chapter>
   );
 }
 
@@ -551,8 +588,7 @@ function AppearanceCard() {
     setThemeState(t);
   };
   return (
-    <div className="card">
-      <h2>Vzhled</h2>
+    <Chapter id="appearance" title="Vzhled">
       <div className="chips">
         {[
           ['system', 'Podle systému'],
@@ -565,7 +601,7 @@ function AppearanceCard() {
         ))}
       </div>
       <LayoutChooser />
-    </div>
+    </Chapter>
   );
 }
 
@@ -608,8 +644,7 @@ function SyncCard({ guard }: { guard: Guard }) {
   };
 
   return (
-    <div className="card">
-      <h2>Synchronizace mezi počítači</h2>
+    <Chapter id="sync" title="Synchronizace mezi počítači">
       <p className="hint">
         Pokyny pro AI, pravidla pošty a sdílená nastavení účtů (oprávnění AI, podpisy, formát zpráv, mazání koše) se přes společnou složku přenášejí na tvoje
         další počítače s touto aplikací. Účty se párují podle e-mailové adresy. Celé účty i s hesly a servery se sdílí jen zašifrované heslem synchronizace
@@ -682,7 +717,7 @@ function SyncCard({ guard }: { guard: Guard }) {
           <p className="hint">Aplikace v ní založí podsložku emailApp-sync. Na ostatních počítačích vyber stejné místo.</p>
         </>
       )}
-    </div>
+    </Chapter>
   );
 }
 
@@ -856,13 +891,13 @@ function ShortcutsCard({ guard }: { guard: Guard }) {
   const groups = [...new Set(ACTIONS.map((a) => a.group))];
   const anyChanged = Object.keys(bindings).length > 0;
   return (
-    <div className="card">
-      <div className="card-head">
-        <h2>Klávesové zkratky</h2>
-        {anyChanged && (
-          <button onClick={() => confirm('Vrátit všechny zkratky na výchozí?') && void guard(api.setShortcuts({}), 'Zkratky vráceny na výchozí')}>Obnovit výchozí</button>
-        )}
-      </div>
+    <Chapter
+      id="shortcuts"
+      title="Klávesové zkratky"
+      extra={
+        anyChanged && <button onClick={() => confirm('Vrátit všechny zkratky na výchozí?') && void guard(api.setShortcuts({}), 'Zkratky vráceny na výchozí')}>Obnovit výchozí</button>
+      }
+    >
       <table className="shortcuts">
         <tbody>
           {groups.map((g) => [
@@ -909,7 +944,7 @@ function ShortcutsCard({ guard }: { guard: Guard }) {
         Zkratky bez Ctrl a Alt fungují, jen když nepíšeš do pole. Esc vždy zavírá okna a ruší výběr. Zkratky se sdílejí s ostatními počítači, pokud máš zapnuté sdílení
         nastavení.
       </p>
-    </div>
+    </Chapter>
   );
 }
 
@@ -918,8 +953,7 @@ function AvatarsCard({ guard }: { guard: Guard }) {
   useEffect(() => void api.avatarSettings().then(setS), []);
   if (!s) return null;
   return (
-    <div className="card">
-      <h2>Obrázky odesílatelů</h2>
+    <Chapter id="avatars" title="Obrázky odesílatelů">
       <label className="check">
         <input
           type="checkbox"
@@ -940,7 +974,7 @@ function AvatarsCard({ guard }: { guard: Guard }) {
       <div className="actions wrap">
         <button onClick={async () => void guard(api.clearLogos(), 'Nalezená loga zapomenuta, při dalším zobrazení se hledají znovu')}>Hledat loga znovu</button>
       </div>
-    </div>
+    </Chapter>
   );
 }
 
@@ -953,8 +987,7 @@ function HabitsCard({ guard }: { guard: Guard }) {
     if (await guard(api.habitSettings(patch), 'Uloženo')) load();
   };
   return (
-    <div className="card">
-      <h2>Návrhy pravidel z tvých akcí</h2>
+    <Chapter id="habits" title="Návrhy pravidel z tvých akcí">
       <label className="check">
         <input type="checkbox" checked={st.settings.enabled} onChange={(e) => void set({ enabled: e.target.checked })} />
         Všímat si, co dělám se zprávami v Doručených (přesun, smazání, hvězdička), a navrhovat podle toho pravidla
@@ -987,7 +1020,7 @@ function HabitsCard({ guard }: { guard: Guard }) {
           Znovu ukazovat odmítnuté návrhy{st.dismissed ? ` (${st.dismissed})` : ''}
         </button>
       </div>
-    </div>
+    </Chapter>
   );
 }
 
@@ -1000,15 +1033,25 @@ export function Settings(p: { accounts: AccountView[]; onChanged: () => void; gu
   return (
     <section className="page">
       <h1>Nastavení</h1>
-      <div className="card">
-        <div className="card-head">
-          <h2>Účty</h2>
-          {editing === null && (
-            <button className="primary" onClick={() => setEditing('new')}>
+      <div className="settings-tools">
+        <button className="link" onClick={() => CHAPTERS.forEach((c) => openChapter(c, true))}>
+          Rozbalit vše
+        </button>
+        <button className="link" onClick={() => CHAPTERS.forEach((c) => openChapter(c, false))}>
+          Sbalit vše
+        </button>
+      </div>
+      <Chapter
+        id="accounts"
+        title="Účty"
+        extra={
+          editing === null && (
+            <button className="primary" onClick={() => (openChapter('accounts'), setEditing('new'))}>
               + Přidat účet
             </button>
-          )}
-        </div>
+          )
+        }
+      >
         {!p.accounts.length && editing === null && <p className="muted">Zatím žádný účet.</p>}
         {p.accounts.map((a) => (
           <div key={a.id} className="acc-row">
@@ -1021,7 +1064,7 @@ export function Settings(p: { accounts: AccountView[]; onChanged: () => void; gu
             <button onClick={() => setEditing(a)}>Upravit</button>
           </div>
         ))}
-      </div>
+      </Chapter>
       {editing && <AccountEditor key={editing === 'new' ? 'new' : editing.id} account={editing === 'new' ? null : editing} onDone={done} guard={p.guard} notifyAdded={p.notify} />}
       <McpCard guard={p.guard} />
       <AppearanceCard />

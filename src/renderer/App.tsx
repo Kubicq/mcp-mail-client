@@ -5,7 +5,7 @@ import { Sidebar, type Mailbox, type TagInfo } from './Sidebar.js';
 import { MessageList, type Filters } from './MessageList.js';
 import { Reader } from './Reader.js';
 import { Compose } from './Compose.js';
-import { Settings } from './Settings.js';
+import { Settings, openChapter } from './Settings.js';
 import { Approvals, Activity } from './AiViews.js';
 import { Playbook } from './Playbook.js';
 import { Notes, useDueNotes } from './Notes.js';
@@ -54,6 +54,7 @@ export function App() {
     void api.checkForUpdate().then((u) => setUpdateAvailable(u.newer ? u.latest : null)).catch(() => undefined);
   }, []);
   const openAbout = () => {
+    openChapter('about');
     setView({ kind: 'settings' });
     setTimeout(() => document.getElementById('about')?.scrollIntoView({ behavior: 'smooth' }), 150);
   };
