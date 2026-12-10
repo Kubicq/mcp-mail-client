@@ -462,6 +462,22 @@ export class AccountSession {
     });
   }
 
+  /** The whole message as stored on the server (RFC 5322 source). */
+  async fetchSource(messageId: number): Promise<Buffer> {
+    const loc = this.store.getLocation(messageId);
+    if (!loc) throw new Error(`Message ${messageId} not found`);
+    return this.run(async (c) => {
+      const lock = await c.getMailboxLock(loc.folderPath, { readOnly: true });
+      try {
+        const m = await c.fetchOne(String(loc.uid), { uid: true, source: true }, { uid: true });
+        if (!m || !m.source) throw new Error('Message no longer exists on the server');
+        return m.source;
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
   async downloadPart(messageId: number, partId: string): Promise<Buffer> {
     const loc = this.store.getLocation(messageId);
     if (!loc) throw new Error(`Message ${messageId} not found`);

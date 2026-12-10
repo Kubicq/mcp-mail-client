@@ -481,6 +481,24 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     return Promise.all(messages.map((m) => this.getMessage(m.id)));
   }
 
+  /**
+   * The message source as text, for showing it. 8-bit parts that are not UTF-8 are read as Latin-1
+   * so nothing is lost; `truncated` when the source is bigger than `maxBytes` (only the start is given).
+   */
+  async messageSource(id: number, maxBytes = 5 * 1024 * 1024): Promise<{ source: string; size: number; truncated: boolean }> {
+    const loc = this.store.getLocation(id);
+    if (!loc) throw new Error(`Message ${id} not found`);
+    const raw = await this.session(loc.accountId).fetchSource(id);
+    const part = raw.length > maxBytes ? raw.subarray(0, maxBytes) : raw;
+    let source: string;
+    try {
+      source = new TextDecoder('utf-8', { fatal: true }).decode(part);
+    } catch {
+      source = part.toString('latin1');
+    }
+    return { source, size: raw.length, truncated: raw.length > maxBytes };
+  }
+
   async getAttachment(attachmentId: number): Promise<{ filename: string; contentType: string; content: Buffer }> {
     const a = this.store.getAttachment(attachmentId);
     if (!a) throw new Error(`Attachment ${attachmentId} not found`);

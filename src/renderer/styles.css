@@ -587,13 +587,19 @@ body.resizing-y * {
 /* message format, colours, pictures and "Vše od" on one line */
 .msg-bar {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-  margin-bottom: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 8px;
 }
-.msg-bar .rule-bar {
-  margin: 0 0 0 auto;
+.msg-bar .remote-note {
+  margin-left: 0;
+}
+.format-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 .msg-meta {
   flex: 1;
@@ -687,6 +693,115 @@ body.resizing-y * {
 .sc-add.on {
   color: var(--accent);
   font-weight: 600;
+}
+.source-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.mail-source {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: max(420px, calc(100vh - 260px));
+  user-select: text;
+}
+.mail-source.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.src-name {
+  color: #b05bd8;
+  font-weight: 600;
+}
+.src-colon {
+  color: var(--muted);
+}
+.src-addr {
+  color: #1f8ac0;
+}
+.src-id {
+  color: #a07000;
+}
+.src-enc {
+  color: #c2410c;
+  text-decoration: underline dotted;
+  cursor: help;
+}
+.src-str {
+  color: #2e8b57;
+}
+.src-pass {
+  color: var(--ok);
+  font-weight: 600;
+}
+.src-fail {
+  color: var(--danger);
+  font-weight: 600;
+}
+.src-boundary {
+  color: var(--accent);
+  font-weight: 600;
+}
+.src-boundary.end {
+  opacity: 0.7;
+}
+.src-tag {
+  color: #2563eb;
+}
+.src-attr {
+  color: #b45309;
+}
+.src-comment {
+  color: var(--muted);
+  font-style: italic;
+}
+.src-qp {
+  color: var(--muted);
+  opacity: 0.7;
+}
+.src-fold {
+  display: inline-block;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+.src-fold:hover {
+  color: var(--text);
+}
+.src-b64 {
+  color: var(--muted);
+  opacity: 0.6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .mail-source {
+    .src-name { color: #d39cf2; }
+    .src-addr { color: #6cc4f0; }
+    .src-id { color: #e0b450; }
+    .src-enc { color: #f59e6b; }
+    .src-str { color: #7fd49b; }
+    .src-tag { color: #7aa7ff; }
+    .src-attr { color: #f0b35e; }
+  }
+}
+:root[data-theme='dark'] .mail-source {
+  .src-name { color: #d39cf2; }
+  .src-addr { color: #6cc4f0; }
+  .src-id { color: #e0b450; }
+  .src-enc { color: #f59e6b; }
+  .src-str { color: #7fd49b; }
+  .src-tag { color: #7aa7ff; }
+  .src-attr { color: #f0b35e; }
 }
 .att-thumb {
   height: 32px;

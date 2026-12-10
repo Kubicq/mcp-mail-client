@@ -82,6 +82,8 @@ export function createApi(
     message: async (id: number) => ({ ...(await core.getMessage(id)), annotations: user.annotationsFor(id), remoteImages: core.remoteImagesFor(id) }),
     /** The HTML with pictures embedded in the message (cid:) filled in; loaded after the message is shown. */
     messageInlineHtml: async (id: number) => core.htmlWithInlineImages(await core.getMessage(id)),
+    /** The raw message source (headers, MIME parts) for "Zdroj". */
+    messageSource: (id: number) => core.messageSource(id),
     // remote images: allowed for one message or for a sender (remembered, shared with other computers)
     setRemoteImages: (id: number, scope: 'message' | 'sender', allowed: boolean) => core.setRemoteImages(id, scope, allowed),
     // keyboard shortcuts changed from their defaults (shared with other computers)

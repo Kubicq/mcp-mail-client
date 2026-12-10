@@ -10,6 +10,7 @@ import { api, onChange, type AccountView, type FolderView, type MessageSummary, 
 import { FOLDER_LABEL, PRIORITY_LABEL, fmtDate, fmtSize, full, hue, initials, who } from './util.js';
 import { Tag, visibleTags } from './Tag.js';
 import { Receipts } from './Receipts.js';
+import { SourceView } from './SourceView.js';
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
 
@@ -334,6 +335,9 @@ export function Reader(p: {
   };
   /** null = follow the account's message format setting */
   const [showHtml, setShowHtml] = useState<boolean | null>(null);
+  /** The raw message instead of its text (per message: back to the text on the next one). */
+  const [source, setSource] = useState(false);
+  useEffect(() => setSource(false), [p.messageId]);
   const [rev, setRev] = useState(0);
   // Flags changed elsewhere (tags from the menu or dialog, another computer): update them in place, the body stays.
   useEffect(
@@ -492,33 +496,11 @@ export function Reader(p: {
           </div>
         </div>
 
-        {(m.html || foreignSender) && (
-          <div className="msg-bar">
-            {m.html && (
-              <>
-                <span className="seg" role="group" aria-label="Formát zprávy">
-                  <button className={`chip ${htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(true)} aria-pressed={htmlOn} title="Zobrazit zprávu tak, jak ji odesílatel navrhl">
-                    HTML
-                  </button>
-                  <button className={`chip ${!htmlOn ? 'on' : ''}`} onClick={() => setShowHtml(false)} aria-pressed={!htmlOn} title="Zobrazit jen prostý text">
-                    Text
-                  </button>
-                </span>
-                {htmlOn && appDark && (
-                  <span className="seg" role="group" aria-label="Barvy e-mailu">
-                    <button className={`chip ${darkMail ? 'on' : ''}`} onClick={() => setDarkMail(true)} aria-pressed={darkMail} title="Překreslit e-mail do tmavých barev">
-                      ☾ Tmavé
-                    </button>
-                    <button className={`chip ${!darkMail ? 'on' : ''}`} onClick={() => setDarkMail(false)} aria-pressed={!darkMail} title="Zobrazit e-mail v barvách, jak ho odesílatel poslal">
-                      ☀ Původní
-                    </button>
-                  </span>
-                )}
-                {htmlOn && hasRemote && <RemoteImagesNote m={m} shown={allowRemote} onShow={setAllowRemote} onChanged={(r) => setM({ ...m, remoteImages: r })} guard={p.guard} />}
-              </>
-            )}
-            {foreignSender && (
-              <span className="rule-bar">
+        {/* One control group per row, all on the left, so nothing jumps sideways in a narrow reader;
+            the format switch is always the last row, right above the message. */}
+        <div className="msg-bar">
+          {foreignSender && (
+            <span className="rule-bar">
                 <span className="muted small">Vše od:</span>
                 <button className="chip" onClick={() => p.onQuickRule({ from: m.from!, accountId: m.accountId, scope: 'address', action: 'move', mode: 'once' })} title="Přesunout, smazat nebo označit všechny zprávy od této adresy">
                   od {m.from!.address}…
@@ -531,12 +513,39 @@ export function Reader(p: {
                 </button>
               </span>
             )}
-          </div>
-        )}
+          {m.html && htmlOn && !source && hasRemote && (
+            <RemoteImagesNote m={m} shown={allowRemote} onShow={setAllowRemote} onChanged={(r) => setM({ ...m, remoteImages: r })} guard={p.guard} />
+          )}
+          <span className="format-bar">
+            <span className="seg" role="group" aria-label="Formát zprávy">
+              {m.html && (
+                <button className={`chip ${htmlOn && !source ? 'on' : ''}`} onClick={() => (setShowHtml(true), setSource(false))} aria-pressed={htmlOn && !source} title="Zobrazit zprávu tak, jak ji odesílatel navrhl">
+                  HTML
+                </button>
+              )}
+              <button className={`chip ${(!htmlOn || !m.html) && !source ? 'on' : ''}`} onClick={() => (setShowHtml(false), setSource(false))} aria-pressed={(!htmlOn || !m.html) && !source} title="Zobrazit jen prostý text">
+                Text
+              </button>
+              <button className={`chip ${source ? 'on' : ''}`} onClick={() => setSource(true)} aria-pressed={source} title="Zdrojový kód zprávy: hlavičky a části tak, jak jsou na serveru">
+                Zdroj
+              </button>
+            </span>
+            {m.html && htmlOn && !source && appDark && (
+              <span className="seg" role="group" aria-label="Barvy e-mailu">
+                <button className={`chip ${darkMail ? 'on' : ''}`} onClick={() => setDarkMail(true)} aria-pressed={darkMail} title="Překreslit e-mail do tmavých barev">
+                  ☾ Tmavé
+                </button>
+                <button className={`chip ${!darkMail ? 'on' : ''}`} onClick={() => setDarkMail(false)} aria-pressed={!darkMail} title="Zobrazit e-mail v barvách, jak ho odesílatel poslal">
+                  ☀ Původní
+                </button>
+              </span>
+            )}
+          </span>
+        </div>
 
         <Attachments files={m.attachments.filter((a) => !a.inline)} guard={p.guard} />
 
-        <div className="body">{m.html && htmlOn ? <HtmlBody html={m.html} allowRemote={allowRemote} darkMail={darkMail} /> : <TextBody text={m.text} />}</div>
+        <div className="body">{source ? <SourceView id={m.id} /> : m.html && htmlOn ? <HtmlBody html={m.html} allowRemote={allowRemote} darkMail={darkMail} /> : <TextBody text={m.text} />}</div>
       </div>
     </section>
   );
