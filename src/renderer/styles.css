@@ -11,7 +11,11 @@
   --danger: #d33a3a;
   --ok: #1f9d55;
   --warn: #c27c0e;
-  --unread: #1d2027;
+  --unread: #0b0d12;
+  --read-text: #4b5160;
+  --unread-bg: rgb(47 111 237 / 0.07);
+  --unread-dot: #2f6fed;
+  --unsub: #c2410c;
   --row-active: #e6eefe;
   --row-selected: #eef3ff;
   --shadow: 0 8px 30px rgb(0 0 0 / 0.12);
@@ -30,6 +34,10 @@
     --accent: #5b8cff;
     --accent-soft: #23314f;
     --unread: #ffffff;
+    --read-text: #a9afba;
+    --unread-bg: rgb(91 140 255 / 0.1);
+    --unread-dot: #6f9bff;
+  --unsub: #fb923c;
     --row-active: #263350;
     --row-selected: #222c40;
     --shadow: 0 8px 30px rgb(0 0 0 / 0.45);
@@ -46,6 +54,10 @@
   --accent: #5b8cff;
   --accent-soft: #23314f;
   --unread: #ffffff;
+  --read-text: #a9afba;
+  --unread-bg: rgb(91 140 255 / 0.1);
+  --unread-dot: #6f9bff;
+  --unsub: #fb923c;
   --row-active: #263350;
   --row-selected: #222c40;
   --shadow: 0 8px 30px rgb(0 0 0 / 0.45);
@@ -470,14 +482,33 @@ body.resizing-y * {
   color: var(--muted);
   font-size: 13px;
 }
+/* read mail a step quieter, unread mail bright and bold, with a dot and a faint blue wash */
+.row .row-from,
+.row .row-subject {
+  color: var(--read-text);
+}
 .row.unread .row-from,
 .row.unread .row-subject {
   font-weight: 700;
   color: var(--unread);
 }
 .row.unread .row-date {
-  color: var(--accent);
-  font-weight: 600;
+  color: var(--unread-dot);
+  font-weight: 700;
+}
+.rows .row.unread:not(.active):not(.selected) {
+  background-image: linear-gradient(var(--unread-bg), var(--unread-bg));
+}
+.row.unread .row-from::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--unread-dot);
+  vertical-align: 0.08em;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-dot) 25%, transparent);
 }
 .star {
   color: #e0a800;
@@ -540,6 +571,33 @@ body.resizing-y * {
   background: var(--border);
   margin: 0 4px;
 }
+/* toolbar buttons: a bigger icon in a tight square, the reply button with icon and label */
+.toolbar .tb-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+}
+.toolbar .tb-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 8px;
+}
+.toolbar .tb-text .icon-svg {
+  font-size: 17px;
+  vertical-align: 0;
+}
+.toolbar .tb-icon .icon-svg {
+  vertical-align: 0;
+}
+.toolbar .tb-icon.on {
+  color: #e0a800;
+}
 .move-select {
   width: auto;
   padding: 4px 6px;
@@ -584,16 +642,48 @@ body.resizing-y * {
   height: 34px;
   font-size: 12px;
 }
-/* message format, colours, pictures and "Vše od" on one line */
+/* "Vše od", remote pictures, message format and attachments: one group per row in a narrow reader
+   (format last before the attachments), side by side with the format first when there is room */
+.reader-scroll {
+  container: reader / inline-size;
+}
 .msg-bar {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 9px;
+  margin-bottom: 12px;
 }
 .msg-bar .remote-note {
   margin-left: 0;
+}
+.msg-bar .rule-bar {
+  order: 1;
+}
+.msg-bar .remote-note {
+  order: 2;
+}
+.msg-bar .format-bar {
+  order: 3;
+}
+.msg-bar .attachments,
+.msg-bar .att-group {
+  order: 4;
+  margin: 0;
+}
+@container reader (min-width: 760px) {
+  .msg-bar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 28px;
+  }
+  .msg-bar .format-bar {
+    order: 0;
+  }
+  .msg-bar .att-group {
+    min-width: 280px;
+  }
 }
 .format-bar {
   display: flex;
@@ -1465,6 +1555,37 @@ textarea.mono {
 /* ------------------------------------------------------------- playbook */
 .tabs {
   margin: 4px 0 14px;
+}
+.page .tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pb-filter {
+  margin-left: auto;
+  width: min(320px, 100%);
+  padding: 5px 10px;
+  border-radius: 6px;
+}
+/* rules page: wider, the user's rules and the suggestions side by side when there is room */
+.page.wide {
+  max-width: 1600px;
+  container: pb-page / inline-size;
+}
+.pb-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px 28px;
+  align-items: start;
+}
+.pb-col > h3:first-child {
+  margin-top: 4px;
+}
+@container pb-page (min-width: 1150px) {
+  .pb-columns {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
 }
 .pb-item.disabled {
   opacity: 0.6;
@@ -2372,4 +2493,39 @@ button.thread-row:hover {
   color: var(--danger);
   font-size: 12px;
   margin: 0;
+}
+
+/* newsletters: "Odhlásit" on the row (right after the sender, before the date) */
+.row-unsub {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  height: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--unsub);
+  background: color-mix(in srgb, var(--unsub) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--unsub) 45%, transparent);
+  border-radius: 999px;
+}
+.row-unsub:hover:not(:disabled) {
+  color: #fff;
+  border-color: var(--danger);
+  background: var(--danger);
+}
+.row-top .row-from {
+  min-width: 0;
+}
+.row-c .row-date {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.row-c .row-unsub {
+  margin-left: 0;
 }

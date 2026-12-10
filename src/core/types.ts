@@ -101,6 +101,18 @@ export interface MessageFlags {
   keywords: string[];
 }
 
+/**
+ * How to leave a mailing list: from the List-Unsubscribe header (RFC 2369), `oneClick` when the
+ * sender supports unsubscribing by one POST without a page (RFC 8058); `fromBody` when there is no
+ * header and the link was found in the message text.
+ */
+export interface Unsubscribe {
+  url?: string;
+  mailto?: string;
+  oneClick?: boolean;
+  fromBody?: boolean;
+}
+
 export type ReceiptKind = 'read' | 'deleted' | 'delivered' | 'delayed' | 'failed';
 
 /** A read receipt (MDN) or delivery report (DSN) that came back for a sent message. */
@@ -130,6 +142,8 @@ export interface MessageSummary {
   size: number;
   /** Receipts that came back for this message (hidden from the lists as messages of their own). */
   receipts?: Receipt[];
+  /** A newsletter or mailing list: how to unsubscribe from it; null = not known to be one. */
+  unsubscribe: Unsubscribe | null;
 }
 
 export interface AttachmentInfo {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Avatar, SenderAvatar } from './Avatar.js';
 import { darkenHtml } from './darkmail.js';
 import { useIsDark } from './theme.js';
-import { PaperclipIcon } from './icons.js';
+import { ArchiveIcon, EditIcon, ForwardIcon, NewWindowIcon, PaperclipIcon, ReplyAllIcon, ReplyIcon, SpamIcon, StarIcon, TagIcon, TrashIcon, UnreadIcon } from './icons.js';
 import { domainOf, type QuickRuleRequest } from './QuickRule.js';
 import { folderLabels, accountTint, accountHues } from './util.js';
 import { FolderSelect } from './FolderSelect.js';
@@ -396,40 +396,46 @@ export function Reader(p: {
     <section className={`reader ${accountHues(p.accounts).has(m.accountId) ? 'acc-tint' : ''}`} style={accountTint(accountHues(p.accounts), m.accountId)}>
       <div className="toolbar">
         {m.folderSpecialUse === 'drafts' ? (
-          <button className="primary" onClick={() => p.actions.editDraft()} title="Otevřít koncept k úpravě a odeslání (Enter)">
-            ✎ Upravit
+          <button className="primary tb-text" onClick={() => p.actions.editDraft()} title="Otevřít koncept k úpravě a odeslání (Enter)">
+            <EditIcon /> Upravit
           </button>
         ) : (
           <>
-            <button onClick={() => p.actions.reply(false)} title="Odpovědět (r)">
-              ↩ Odpovědět
+            <button className="tb-text" onClick={() => p.actions.reply(false)} title="Odpovědět (r)">
+              <ReplyIcon /> Odpovědět
             </button>
-            <button onClick={() => p.actions.reply(true)} title="Odpovědět všem (a)" aria-label="Odpovědět všem">
-              ⤶
+            <button className="tb-icon" onClick={() => p.actions.reply(true)} title="Odpovědět všem (a)" aria-label="Odpovědět všem">
+              <ReplyAllIcon />
             </button>
           </>
         )}
-        <button onClick={() => p.actions.forward()} title="Přeposlat (f)" aria-label="Přeposlat">
-          ↪
+        <button className="tb-icon" onClick={() => p.actions.forward()} title="Přeposlat (f)" aria-label="Přeposlat">
+          <ForwardIcon />
         </button>
         <span className="sep" />
-        <button onClick={() => p.actions.move('archive', 'Archivováno')} title="Archivovat (e)">
-          🗄
+        <button className="tb-icon" onClick={() => p.actions.move('archive', 'Archivováno')} title="Archivovat (e)" aria-label="Archivovat">
+          <ArchiveIcon />
         </button>
-        <button onClick={() => p.actions.trash()} title={m.folderSpecialUse === 'trash' ? 'Smazat trvale (Delete)' : 'Koš (Delete)'}>
-          🗑
+        <button className="tb-icon" onClick={() => p.actions.trash()} title={m.folderSpecialUse === 'trash' ? 'Smazat trvale (Delete)' : 'Koš (Delete)'} aria-label="Koš">
+          <TrashIcon />
         </button>
-        <button onClick={() => p.actions.move('junk', 'Označeno jako spam')} title="Spam (!)">
-          ⚠
+        <button className="tb-icon" onClick={() => p.actions.move('junk', 'Označeno jako spam')} title="Spam (!)" aria-label="Spam">
+          <SpamIcon />
         </button>
-        <button onClick={async () => (await p.actions.flag({ flagged: !m.flags.flagged }), setRev((r) => r + 1))} title="Hvězdička (s)" className={m.flags.flagged ? 'on' : ''}>
-          ★
+        <button
+          onClick={async () => (await p.actions.flag({ flagged: !m.flags.flagged }), setRev((r) => r + 1))}
+          title="Hvězdička (s)"
+          aria-label="Hvězdička"
+          aria-pressed={m.flags.flagged}
+          className={`tb-icon ${m.flags.flagged ? 'on' : ''}`}
+        >
+          <StarIcon fill={m.flags.flagged} />
         </button>
-        <button onClick={() => p.actions.editTags()} title="Štítky (l)" aria-label="Štítky">
-          🏷
+        <button className="tb-icon" onClick={() => p.actions.editTags()} title="Štítky (l)" aria-label="Štítky">
+          <TagIcon />
         </button>
-        <button onClick={() => p.actions.flag({ seen: false }, 'Označeno jako nepřečtené')} title="Nepřečtené (u)">
-          ●
+        <button className="tb-icon" onClick={() => p.actions.flag({ seen: false }, 'Označeno jako nepřečtené')} title="Nepřečtené (u)" aria-label="Označit jako nepřečtené">
+          <UnreadIcon />
         </button>
         <span className="move-select" title="Přesunout do složky">
           <FolderSelect
@@ -450,8 +456,8 @@ export function Reader(p: {
           </button>
         )}
         {!p.standalone && (
-          <button className="open-window" onClick={() => void api.openMessageWindow(m.id)} title="Otevřít zprávu v samostatném okně (dvojklik na zprávu v seznamu)" aria-label="Otevřít v samostatném okně">
-            ⧉
+          <button className="tb-icon open-window" onClick={() => void api.openMessageWindow(m.id)} title="Otevřít zprávu v samostatném okně (dvojklik na zprávu v seznamu)" aria-label="Otevřít v samostatném okně">
+            <NewWindowIcon />
           </button>
         )}
       </div>
@@ -496,8 +502,8 @@ export function Reader(p: {
           </div>
         </div>
 
-        {/* One control group per row, all on the left, so nothing jumps sideways in a narrow reader;
-            the format switch is always the last row, right above the message. */}
+        {/* The controls under the header. A narrow reader: one group per row, all on the left, the format
+            switch last before the attachments. A wide one: the groups side by side, the format switch first. */}
         <div className="msg-bar">
           {foreignSender && (
             <span className="rule-bar">
@@ -541,9 +547,8 @@ export function Reader(p: {
               </span>
             )}
           </span>
+          <Attachments files={m.attachments.filter((a) => !a.inline)} guard={p.guard} />
         </div>
-
-        <Attachments files={m.attachments.filter((a) => !a.inline)} guard={p.guard} />
 
         <div className="body">{source ? <SourceView id={m.id} /> : m.html && htmlOn ? <HtmlBody html={m.html} allowRemote={allowRemote} darkMail={darkMail} /> : <TextBody text={m.text} />}</div>
       </div>

@@ -1,5 +1,5 @@
 import { simpleParser, type AddressObject, type EmailAddress } from 'mailparser';
-import type { Address, AttachmentInfo, MessageFlags, ReceiptKind, SpecialUse } from '../types.js';
+import type { Address, AttachmentInfo, MessageFlags, ReceiptKind, SpecialUse, Unsubscribe } from '../types.js';
 
 /** Minimal view of imapflow's MessageAddressObject. */
 interface ImapAddress {
@@ -179,15 +179,66 @@ export function parseReceipt(source: Buffer | string): { for: string; kind: Rece
   return null;
 }
 
+/**
+ * The List-Unsubscribe header (and List-Unsubscribe-Post): a web address, preferring https, and/or a
+ * mailto address. Null when it names neither.
+ */
+export function parseListUnsubscribe(header: string | undefined | null, post?: string | null): Unsubscribe | null {
+  if (!header) return null;
+  const items = [...header.matchAll(/<([^>]+)>/g)].map((m) => m[1]!.replace(/\s+/g, ''));
+  const url = items.find((u) => /^https:\/\//i.test(u)) ?? items.find((u) => /^http:\/\//i.test(u));
+  const mailto = items.find((u) => /^mailto:[^@\s]+@/i.test(u));
+  if (!url && !mailto) return null;
+  const out: Unsubscribe = {};
+  if (url) out.url = url;
+  if (mailto) out.mailto = mailto;
+  if (url && /^https:/i.test(url) && /List-Unsubscribe\s*=\s*One-Click/i.test(post ?? '')) out.oneClick = true;
+  return out;
+}
+
+const UNSUB_TEXT = /unsubscri|odhl[aá][sš]|zru[sš]it\s+odb[eě]r|odb[eě]r\s+zru|abmelden|d[ée]sinscri|d[ée]sabonn|opt[\s-]?out|odjava|wypisz|leiratkoz/i;
+const UNSUB_HREF = /unsubscri|optout|opt-out|odhlas|abmeld|desinscri|leave|remove/i;
+const decodeEntities = (s: string) =>
+  s
+    .replace(/&amp;/gi, '&')
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&quot;/gi, '"')
+    .replace(/&nbsp;/gi, ' ');
+
+/**
+ * A newsletter without the header: the unsubscribe link in its HTML, found by the link's words
+ * ("Unsubscribe", "Odhlásit z odběru", …) or its address (…/unsubscribe…). The last such link wins:
+ * it is the one in the footer.
+ */
+export function unsubscribeFromHtml(html: string | null | undefined): Unsubscribe | null {
+  if (!html) return null;
+  let found: string | null = null;
+  for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const href = decodeEntities(m[2]!.trim());
+    if (!/^https?:\/\//i.test(href)) continue;
+    const text = decodeEntities(m[3]!.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+    if (text.length > 120) continue;
+    if (UNSUB_TEXT.test(text) || (UNSUB_HREF.test(href) && /unsubscri|optout|opt-out|odhlas|abmeld|desinscri/i.test(href))) found = href;
+  }
+  return found ? { url: found, fromBody: true } : null;
+}
+
 export interface ParsedBody {
   text: string;
   html: string | null;
+  /** From the List-Unsubscribe header of the full source; null when there is none. */
+  unsubscribe?: Unsubscribe | null;
 }
 
 export async function parseSource(source: Buffer): Promise<ParsedBody> {
   const p = await simpleParser(source, { skipImageLinks: true, skipTextToHtml: true });
   const html = typeof p.html === 'string' ? p.html : null;
-  return { text: (p.text ?? '').trim(), html };
+  const line = (name: string) => {
+    const h = p.headerLines.find((l) => l.key === name);
+    return h ? h.line.slice(h.line.indexOf(':') + 1).replace(/\r?\n[ \t]+/g, ' ').trim() : null;
+  };
+  return { text: (p.text ?? '').trim(), html, unsubscribe: parseListUnsubscribe(line('list-unsubscribe'), line('list-unsubscribe-post')) };
 }
 
 export function addressesFromParsed(a: AddressObject | AddressObject[] | undefined): Address[] {

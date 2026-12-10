@@ -33,6 +33,16 @@ const ACTION_LABEL: Record<RuleAction['type'], string> = {
 
 const folderLabel = (f: string) => FOLDER_LABEL[f] ?? f;
 
+/** Lower case without diacritics, so "zluty" finds "Žlutý". */
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** Does the text contain every word of the filter (in any order)? */
+const matches = (filter: string, ...texts: (string | null | undefined)[]) => {
+  const words = fold(filter).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = fold(texts.filter(Boolean).join(' '));
+  return words.every((w) => hay.includes(w));
+};
+
 export function scopeText(g: Pick<Guideline, 'scope' | 'scopeValue'>, accounts: AccountView[]): string {
   if (g.scope === 'global') return 'Všude';
   if (g.scope === 'account') return `Účet ${accounts.find((a) => a.id === g.scopeValue)?.name ?? g.scopeValue}`;
@@ -176,8 +186,9 @@ function GuidelineEditor({ initial, accounts, guard, onDone }: { initial: Guidel
   );
 }
 
-function Guidelines({ accounts, guard }: { accounts: AccountView[]; guard: Guard }) {
-  const [items, reload] = useLive<Guideline[]>(useCallback(() => api.guidelines(), []), []);
+function Guidelines({ accounts, guard, filter }: { accounts: AccountView[]; guard: Guard; filter: string }) {
+  const [all, reload] = useLive<Guideline[]>(useCallback(() => api.guidelines(), []), []);
+  const items = all.filter((g) => matches(filter, g.title, g.body, scopeText(g, accounts)));
   const [editing, setEditing] = useState<Guideline | 'new' | null>(null);
   const [history, setHistory] = useState<number | null>(null);
   return (
@@ -191,7 +202,8 @@ function Guidelines({ accounts, guard }: { accounts: AccountView[]; guard: Guard
         )}
       </div>
       {editing === 'new' && <GuidelineEditor initial={null} accounts={accounts} guard={guard} onDone={() => (setEditing(null), reload())} />}
-      {!items.length && !editing && <div className="card muted">Zatím žádné pokyny. Napiš AI, jak má s poštou zacházet – tón, priority, VIP kontakty…</div>}
+      {!all.length && !editing && <div className="card muted">Zatím žádné pokyny. Napiš AI, jak má s poštou zacházet – tón, priority, VIP kontakty…</div>}
+      {all.length > 0 && !items.length && <div className="card muted">Filtru „{filter}“ neodpovídá žádný pokyn.</div>}
       {items.map((g) =>
         editing !== 'new' && editing?.id === g.id ? (
           <GuidelineEditor key={g.id} initial={g} accounts={accounts} guard={guard} onDone={() => (setEditing(null), reload())} />
@@ -429,8 +441,12 @@ function RuleEditor({
   );
 }
 
-function Rules({ accounts, folders, guard }: { accounts: AccountView[]; folders: Record<string, FolderView[]>; guard: Guard }) {
-  const [items, reload] = useLive<Rule[]>(useCallback(() => api.rules(), []), []);
+function Rules({ accounts, folders, guard, filter }: { accounts: AccountView[]; folders: Record<string, FolderView[]>; guard: Guard; filter: string }) {
+  const [all, reload] = useLive<Rule[]>(useCallback(() => api.rules(), []), []);
+  const items = all.filter((r) => {
+    const t = ruleText(r, accounts);
+    return matches(filter, r.name, t.when, t.then);
+  });
   const [editing, setEditing] = useState<Rule | 'new' | null>(null);
   const [history, setHistory] = useState<number | null>(null);
   const [dry, setDry] = useState<{ id: number; result: Awaited<ReturnType<typeof api.testRule>> } | null>(null);
@@ -444,9 +460,13 @@ function Rules({ accounts, folders, guard }: { accounts: AccountView[]; folders:
           </button>
         )}
       </div>
-      <Habits accounts={accounts} folders={folders} guard={guard} onCreated={reload} />
+      {/* The user's rules first, the suggestions after them; side by side on a wide screen. */}
+      <div className="pb-columns">
+      <div className="pb-col">
+      <h3>Tvoje pravidla {all.length > 0 && <span className="pill">{filter.trim() ? `${items.length} z ${all.length}` : all.length}</span>}</h3>
       {editing === 'new' && <RuleEditor initial={null} accounts={accounts} folders={folders} guard={guard} onDone={() => (setEditing(null), reload())} />}
-      {!items.length && !editing && <div className="card muted">Zatím žádná pravidla.</div>}
+      {!all.length && !editing && <div className="card muted">Zatím žádná pravidla.</div>}
+      {all.length > 0 && !items.length && <div className="card muted">Filtru „{filter}“ neodpovídá žádné pravidlo.</div>}
       {items.map((r) => {
         if (editing !== 'new' && editing?.id === r.id) return <RuleEditor key={r.id} initial={r} accounts={accounts} folders={folders} guard={guard} onDone={() => (setEditing(null), reload())} />;
         const t = ruleText(r, accounts);
@@ -500,6 +520,9 @@ function Rules({ accounts, folders, guard }: { accounts: AccountView[]; folders:
           </div>
         );
       })}
+      </div>
+      <Habits accounts={accounts} folders={folders} guard={guard} onCreated={reload} filter={filter} />
+      </div>
     </>
   );
 }
@@ -528,15 +551,16 @@ function thenText(s: HabitSuggestion, label: (path: string) => string) {
  * Rules suggested from what the user does with inbox mail (and where senders' mail already is).
  * Nothing happens until the user creates the rule; "Nenavrhovat" hides the pattern for good.
  */
-function Habits({ accounts, folders, guard, onCreated }: { accounts: AccountView[]; folders: Record<string, FolderView[]>; guard: Guard; onCreated: () => void }) {
-  const [items, reload] = useLive<HabitSuggestion[]>(useCallback(() => api.habitSuggestions(), []), []);
+function Habits({ accounts, folders, guard, onCreated, filter }: { accounts: AccountView[]; folders: Record<string, FolderView[]>; guard: Guard; onCreated: () => void; filter: string }) {
+  const [allItems, reload] = useLive<HabitSuggestion[]>(useCallback(() => api.habitSuggestions(), []), []);
   const [stats, setStats] = useState<Awaited<ReturnType<typeof api.habitStats>> | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [all, setAll] = useState(false);
-  useEffect(() => void api.habitStats().then(setStats), [items]);
+  useEffect(() => void api.habitStats().then(setStats), [allItems]);
   const labels = useMemo(() => new Map(Object.entries(folders).map(([id, f]) => [id, folderLabels(f)])), [folders]);
   const label = (s: HabitSuggestion) => (path: string) => labels.get(s.accountId)?.get(path) ?? path.split(/[./]/).pop() ?? path;
   const multi = accounts.length > 1;
+  const items = allItems.filter((s) => matches(filter, s.value, s.rule.name, thenText(s, label(s)), whereText(s, label(s)), ...s.samples));
 
   const created = async (rule: Rule) => {
     setEditing(null);
@@ -549,12 +573,13 @@ function Habits({ accounts, folders, guard, onCreated }: { accounts: AccountView
     }
   };
 
-  if (!stats || (!stats.settings.enabled && !items.length)) return null;
+  if (!stats || (!stats.settings.enabled && !allItems.length)) return null;
   const shown = all ? items : items.slice(0, 4);
   return (
-    <div className="habits">
-      <h3>Návrhy z tvého chování {items.length > 0 && <span className="pill">{items.length}</span>}</h3>
-      {!items.length && (
+    <div className="habits pb-col">
+      <h3>Návrhy z tvého chování {allItems.length > 0 && <span className="pill">{filter.trim() ? `${items.length} z ${allItems.length}` : allItems.length}</span>}</h3>
+      {allItems.length > 0 && !items.length && <div className="card muted small">Filtru „{filter}“ neodpovídá žádný návrh.</div>}
+      {!allItems.length && (
         <div className="card muted small">
           Zatím žádné návrhy. Aplikace si všímá, co děláš se zprávami v Doručených (přesun do složky, smazání, hvězdička). Když se u jednoho odesílatele stejná věc
           zopakuje aspoň 5×, objeví se tu návrh pravidla.{stats.actions ? ` Zatím zaznamenáno akcí: ${stats.actions}.` : ''}
@@ -607,7 +632,6 @@ function Habits({ accounts, folders, guard, onCreated }: { accounts: AccountView
           {all ? 'Zobrazit méně' : `Zobrazit všechny návrhy (${items.length})`}
         </button>
       )}
-      <h3>Tvoje pravidla</h3>
     </div>
   );
 }
@@ -616,9 +640,10 @@ function Habits({ accounts, folders, guard, onCreated }: { accounts: AccountView
 
 export function Playbook({ accounts, folders, guard }: { accounts: AccountView[]; folders: Record<string, FolderView[]>; guard: Guard }) {
   const [tab, setTab] = useState<'guidelines' | 'rules'>('guidelines');
+  const [filter, setFilter] = useState('');
   const [suggested] = useLive<number>(useCallback(() => api.habitSuggestions().then((s) => s.length), []), 0);
   return (
-    <section className="page">
+    <section className={`page ${tab === 'rules' ? 'wide' : ''}`}>
       <div className="card-head">
         <h1>Pokyny a pravidla</h1>
         <div className="actions">
@@ -641,8 +666,17 @@ export function Playbook({ accounts, folders, guard }: { accounts: AccountView[]
         <button className={`chip ${tab === 'rules' ? 'on' : ''}`} onClick={() => setTab('rules')}>
           Pravidla pošty{suggested > 0 && <span className="pill" title="Návrhy pravidel z tvého chování">{suggested} {suggested === 1 ? 'návrh' : suggested < 5 ? 'návrhy' : 'návrhů'}</span>}
         </button>
+        <input
+          type="search"
+          className="pb-filter"
+          placeholder={tab === 'guidelines' ? 'Filtrovat pokyny…' : 'Filtrovat pravidla a návrhy…'}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => e.key === 'Escape' && setFilter('')}
+          aria-label="Filtrovat podle textu"
+        />
       </div>
-      {tab === 'guidelines' ? <Guidelines accounts={accounts} guard={guard} /> : <Rules accounts={accounts} folders={folders} guard={guard} />}
+      {tab === 'guidelines' ? <Guidelines accounts={accounts} guard={guard} filter={filter} /> : <Rules accounts={accounts} folders={folders} guard={guard} filter={filter} />}
     </section>
   );
 }

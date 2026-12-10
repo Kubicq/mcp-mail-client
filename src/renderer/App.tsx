@@ -220,6 +220,38 @@ export function App() {
     [ids.join(','), activeId, list],
   );
 
+  /**
+   * Unsubscribe from the newsletter a message came from, after asking: one click is done right
+   * away, otherwise the sender's page opens in the browser, or a message to its address is written.
+   */
+  const unsubscribe = useCallback(
+    async (m: Pick<MessageSummary, 'id' | 'from' | 'unsubscribe'>) => {
+      const u = m.unsubscribe;
+      if (!u) return;
+      const sender = m.from ? m.from.name || m.from.address : 'tohoto odesílatele';
+      let host = '';
+      try {
+        host = u.url ? new URL(u.url).host : '';
+      } catch {
+        /* shown without the host */
+      }
+      const how =
+        u.oneClick && u.url
+          ? 'Odesílatel podporuje odhlášení jedním kliknutím: odhlášení se odešle hned.'
+          : u.url
+            ? `Otevře se stránka odesílatele v prohlížeči${host ? ` (${host})` : ''}, kde odhlášení dokončíte.${u.fromBody ? ' Odkaz byl nalezen v textu zprávy.' : ''}`
+            : `Otevře se nová zpráva na ${u.mailto!.replace(/^mailto:/i, '').split('?')[0]}, kterou odešlete.`;
+      if (!confirm(`Odhlásit odběr od ${sender}?\n\n${how}`)) return;
+      const r = await guard(api.unsubscribe(m.id));
+      if (!r) return;
+      if (r.kind === 'done') notify(`Odběr od ${sender} odhlášen`);
+      else if (r.kind === 'opened') notify('Stránka pro odhlášení je otevřená v prohlížeči');
+      else if (r.kind === 'compose') setCompose(r.input);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [guard, notify],
+  );
+
   // ---------------------------------------------------- right-click menu
   const [ctx, setCtx] = useState<{ x: number; y: number; id: number } | null>(null);
   const [quickRule, setQuickRule] = useState<QuickRuleRequest | null>(null);
@@ -312,6 +344,7 @@ export function App() {
     if (use !== 'archive') items.push({ label: 'Archivovat', hint: 'E', onSelect: () => void actions.move('archive', 'Archivováno') });
     if (use !== 'junk') items.push({ label: 'Označit jako spam', hint: '!', onSelect: () => void actions.move('junk', 'Označeno jako spam') });
     items.push({ label: use === 'trash' ? `Smazat trvale${n > 1 ? ` (${n})` : ''}` : `Smazat${n > 1 ? ` (${n})` : ''}`, hint: 'Del', danger: true, onSelect: () => void actions.trash() });
+    if (!multi && m.unsubscribe) items.push({ label: 'Odhlásit odběr…', onSelect: () => void unsubscribe(m) });
     if (!multi && m.from && !own) {
       const from = m.from;
       const open = (scope: 'address' | 'domain', action: QuickRuleRequest['action'], mode: 'once' | 'rule') => () => setQuickRule({ from, accountId: m.accountId, scope, action, mode });
@@ -370,6 +403,9 @@ export function App() {
   // Where the user last clicked: Ctrl+A selects all messages unless that was inside the reader
   // (there it keeps selecting the message text).
   const lastClickInReader = useRef(false);
+  /** Keyboard selection (Shift+arrows): where it started and where it ends now. */
+  const selAnchor = useRef<number | null>(null);
+  const selCursor = useRef<number | null>(null);
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       lastClickInReader.current = e.target instanceof Element && !!e.target.closest('.reader');
@@ -395,9 +431,34 @@ export function App() {
           setSelected([]);
         }
       };
+      /**
+       * Shift+arrow: grow or shrink the selection from a fixed anchor, like Shift+click. The open
+       * message stays where it is (moving it would mark every message passed over as read).
+       */
+      const extend = (d: number) => {
+        const idx = (id: number | null) => (id === null ? -1 : msgs.findIndex((m) => m.id === id));
+        let anchor = idx(selAnchor.current);
+        let cursor = idx(selCursor.current);
+        if (selected.length > 1 && (anchor < 0 || cursor < 0 || !selected.includes(msgs[anchor]!.id) || !selected.includes(msgs[cursor]!.id))) {
+          // A selection made with the mouse: extend it from its far end.
+          const at = selected.map(idx).filter((x) => x >= 0).sort((a, b) => a - b);
+          [anchor, cursor] = d > 0 ? [at[0]!, at[at.length - 1]!] : [at[at.length - 1]!, at[0]!];
+        } else if (selected.length <= 1) {
+          anchor = cursor = selected.length === 1 ? idx(selected[0]!) : i;
+        }
+        if (anchor < 0 || cursor < 0) return;
+        const next = Math.min(Math.max(cursor + d, 0), msgs.length - 1);
+        const [a, b] = [anchor, next].sort((x, y) => x - y);
+        selAnchor.current = msgs[anchor]!.id;
+        selCursor.current = msgs[next]!.id;
+        setSelected(msgs.slice(a, b! + 1).map((m) => m.id));
+        document.querySelector(`.rows [data-id="${msgs[next]!.id}"]`)?.scrollIntoView({ block: 'nearest' });
+      };
       const run: Record<string, (() => void) | undefined> = {
         next: () => go(1),
         prev: () => go(-1),
+        extendNext: msgs.length ? () => extend(1) : undefined,
+        extendPrev: msgs.length ? () => extend(-1) : undefined,
         first: () => go(-msgs.length),
         last: () => go(msgs.length),
         // in the reader, select-all selects its text as usual
@@ -495,6 +556,7 @@ export function App() {
             onCloseTag={closeTag}
             onClearFilters={clearFilters}
             onContextMenu={openContextMenu}
+            onUnsubscribe={unsubscribe}
             guard={guard}
             onAccountsChanged={loadAccounts}
           />

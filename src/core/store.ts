@@ -15,7 +15,9 @@ import type {
   SearchQuery,
   SearchResult,
   SpecialUse,
+  Unsubscribe,
 } from './types.js';
+import { unsubscribeFromHtml } from './mime/parse.js';
 
 const json = <T>(s: unknown, fallback: T): T => {
   if (typeof s !== 'string') return fallback;
@@ -24,6 +26,12 @@ const json = <T>(s: unknown, fallback: T): T => {
   } catch {
     return fallback;
   }
+};
+
+/** The stored unsubscribe JSON as shown: null when there is none ('{}') or it was not looked for yet. */
+const unsubscribeOf = (s: string | null): Unsubscribe | null => {
+  const u = json<Unsubscribe | null>(s, null);
+  return u && (u.url || u.mailto) ? u : null;
 };
 
 /** Row shape written by the sync engine when a message header arrives. */
@@ -47,11 +55,15 @@ export interface MessageInsert {
   attachments: Omit<AttachmentInfo, 'id'>[];
   /** Set when the message is a receipt that is kept off the lists and shown on the message it confirms. */
   receipt?: { for: string; kind: ReceiptKind; by: string } | null;
+  /** From the List-Unsubscribe header; null = none in the header (the body may still have a link). */
+  unsubscribe?: Unsubscribe | null;
 }
 
 export interface BodyUpdate {
   text: string;
   html: string | null;
+  /** From the List-Unsubscribe header of the full source. */
+  unsubscribe?: Unsubscribe | null;
   /** Attachment metadata from the parsed source; replaces structure-derived rows when given. */
   attachments?: Omit<AttachmentInfo, 'id'>[];
 }
@@ -327,11 +339,11 @@ export class Store {
         `INSERT INTO messages (account_id, folder_id, uid, message_id, in_reply_to, references_json, thread_id,
            subject, from_name, from_addr, to_json, cc_json, bcc_json, reply_to_json, date, size,
            seen, flagged, answered, draft, keywords_json, has_attachments, folder_since,
-           receipt_for, receipt_kind, receipt_by)
+           receipt_for, receipt_kind, receipt_by, unsubscribe_json)
          VALUES (:accountId, :folderId, :uid, :messageId, :inReplyTo, :references, :threadId,
            :subject, :fromName, :fromAddr, :to, :cc, :bcc, :replyTo, :date, :size,
            :seen, :flagged, :answered, :draft, :keywords, :hasAttachments, :folderSince,
-           :receiptFor, :receiptKind, :receiptBy)
+           :receiptFor, :receiptKind, :receiptBy, :unsubscribe)
          ON CONFLICT(folder_id, uid) DO NOTHING`,
         {
           ...m,
@@ -347,6 +359,7 @@ export class Store {
           receiptFor: m.receipt?.for ?? null,
           receiptKind: m.receipt?.kind ?? null,
           receiptBy: m.receipt?.by ?? null,
+          unsubscribe: m.unsubscribe ? JSON.stringify(m.unsubscribe) : null,
         },
       );
       if (!r.changes) {
@@ -404,6 +417,7 @@ export class Store {
         makeSnippet(b.text),
         id,
       ]);
+      this.fillUnsubscribe(id, b.html, b.unsubscribe);
       if (b.attachments) {
         this.replaceAttachments(id, b.attachments);
         this.db.run('UPDATE messages SET has_attachments = ? WHERE id = ?', [
@@ -417,6 +431,34 @@ export class Store {
         .join(' ');
       this.db.run('UPDATE messages_fts SET body = ?, attachments = ? WHERE rowid = ?', [b.text, names, id]);
     });
+  }
+
+  /**
+   * Where to unsubscribe: the header (from the full source, else the one stored at sync), else the
+   * link in the HTML; '{}' when there is none, so the message is not looked at again.
+   */
+  private fillUnsubscribe(id: number, html: string | null, fromSource?: Unsubscribe | null): void {
+    const cur = this.db.get<{ unsubscribe_json: string | null }>('SELECT unsubscribe_json FROM messages WHERE id = ?', [id])?.unsubscribe_json;
+    const stored = cur ? json<Unsubscribe>(cur, {}) : null;
+    const fromHeader = fromSource ?? (stored && (stored.url || stored.mailto) && !stored.fromBody ? stored : null);
+    const v = fromHeader ?? unsubscribeFromHtml(html) ?? {};
+    this.db.run('UPDATE messages SET unsubscribe_json = ? WHERE id = ?', [JSON.stringify(v), id]);
+  }
+
+  /**
+   * Messages downloaded before unsubscribe links were looked for: look in their stored HTML, a batch
+   * at a time. Returns how many were done (0 = nothing left).
+   */
+  backfillUnsubscribe(limit = 200): number {
+    const rows = this.db.all<{ id: number; body_html: string | null }>(
+      'SELECT id, body_html FROM messages WHERE unsubscribe_json IS NULL AND body_fetched = 1 LIMIT ?',
+      [limit],
+    );
+    if (!rows.length) return 0;
+    this.db.transaction(() => {
+      for (const r of rows) this.db.run('UPDATE messages SET unsubscribe_json = ? WHERE id = ?', [JSON.stringify(unsubscribeFromHtml(r.body_html) ?? {}), r.id]);
+    });
+    return rows.length;
   }
 
   setFlags(id: number, f: MessageFlags): void {
@@ -454,7 +496,7 @@ export class Store {
 
   private summarySelect = `SELECT m.id, m.account_id, m.uid, m.message_id, m.thread_id, m.subject, m.from_name,
       m.from_addr, m.to_json, m.cc_json, m.date, m.seen, m.flagged, m.answered, m.draft, m.keywords_json,
-      m.has_attachments, m.snippet, m.size, f.path AS folder_path, f.special_use AS folder_special
+      m.has_attachments, m.snippet, m.size, m.unsubscribe_json, f.path AS folder_path, f.special_use AS folder_special
     FROM messages m JOIN folders f ON f.id = m.folder_id`;
 
   private rowToSummary(r: Row): MessageSummary {
@@ -481,6 +523,7 @@ export class Store {
       hasAttachments: !!r['has_attachments'],
       snippet: r['snippet'] as string,
       size: r['size'] as number,
+      unsubscribe: unsubscribeOf(r['unsubscribe_json'] as string | null),
     };
   }
 

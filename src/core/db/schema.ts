@@ -292,4 +292,8 @@ export const MIGRATIONS: string[] = [
   INSERT OR IGNORE INTO receipts (account_id, message_id, kind, recipient, date)
     SELECT account_id, receipt_for, receipt_kind, COALESCE(receipt_by, ''), date FROM messages WHERE receipt_for IS NOT NULL;
   `,
+  /* v12: how to unsubscribe from a newsletter (List-Unsubscribe header, else a link in the text) */ `
+  -- JSON Unsubscribe; '{}' = looked, none; null = not looked yet (filled in from the body later)
+  ALTER TABLE messages ADD COLUMN unsubscribe_json TEXT;
+  `,
 ];

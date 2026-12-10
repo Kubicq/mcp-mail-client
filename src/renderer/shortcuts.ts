@@ -16,6 +16,8 @@ export interface ShortcutAction {
 export const ACTIONS: ShortcutAction[] = [
   { id: 'next', label: 'Další zpráva', group: 'Pohyb', scope: 'mail', defaults: ['j', 'ArrowDown'] },
   { id: 'prev', label: 'Předchozí zpráva', group: 'Pohyb', scope: 'mail', defaults: ['k', 'ArrowUp'] },
+  { id: 'extendNext', label: 'Přidat do výběru další zprávu', group: 'Pohyb', scope: 'mail', defaults: ['Shift+ArrowDown', 'Shift+J'] },
+  { id: 'extendPrev', label: 'Přidat do výběru předchozí zprávu', group: 'Pohyb', scope: 'mail', defaults: ['Shift+ArrowUp', 'Shift+K'] },
   { id: 'first', label: 'První zpráva v seznamu', group: 'Pohyb', scope: 'mail', defaults: ['Home'] },
   { id: 'last', label: 'Poslední zpráva v seznamu', group: 'Pohyb', scope: 'mail', defaults: ['End'] },
   { id: 'selectAll', label: 'Vybrat všechny zprávy', group: 'Pohyb', scope: 'mail', defaults: ['Ctrl+A'] },

@@ -402,6 +402,52 @@ export class EmailCore extends EventEmitter<CoreEvents> {
       this.trashTimer = setInterval(run, 60 * 60_000);
       this.trashTimer.unref?.();
     }
+    // Mail downloaded before unsubscribe links were looked for: a batch at a time, in the background.
+    if (!this.unsubTimer) {
+      const step = () => {
+        let n = 0;
+        try {
+          n = this.store.backfillUnsubscribe();
+        } catch (e) {
+          this.log('unsubscribe backfill failed', (e as Error).message);
+        }
+        this.unsubTimer = n ? setTimeout(step, 50) : null;
+        this.unsubTimer?.unref?.();
+      };
+      this.unsubTimer = setTimeout(step, 5_000);
+      this.unsubTimer.unref?.();
+    }
+  }
+
+  private unsubTimer: NodeJS.Timeout | null = null;
+
+  /**
+   * Unsubscribe from the newsletter a message came from. With one-click support (RFC 8058) it is done
+   * here by one POST; otherwise the caller opens the returned web page or writes to the mailto address.
+   */
+  async unsubscribe(id: number): Promise<{ done: true; url: string } | { open: string } | { mailto: string; accountId: string }> {
+    const m = this.store.getSummary(id);
+    if (!m) throw new Error(`Message ${id} not found`);
+    const u = m.unsubscribe;
+    if (!u) throw new Error('U této zprávy není odkaz na odhlášení odběru');
+    if (u.oneClick && u.url) {
+      try {
+        const r = await fetch(u.url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: 'List-Unsubscribe=One-Click',
+          redirect: 'follow',
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (r.ok) return { done: true, url: u.url };
+        this.log('one-click unsubscribe refused', `${r.status} ${u.url}`);
+      } catch (e) {
+        this.log('one-click unsubscribe failed', (e as Error).message);
+      }
+      return { open: u.url };
+    }
+    if (u.url) return { open: u.url };
+    return { mailto: u.mailto!, accountId: m.accountId };
   }
 
   private trashTimer: NodeJS.Timeout | null = null;
@@ -441,6 +487,8 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     this.avatars.close();
     if (this.trashTimer) clearInterval(this.trashTimer);
     if (this.trashFirstRun) clearTimeout(this.trashFirstRun);
+    if (this.unsubTimer) clearTimeout(this.unsubTimer);
+    this.unsubTimer = null;
     this.trashTimer = this.trashFirstRun = null;
     await Promise.all([...this.sessions.values()].map((s) => s.close()));
     this.sessions.clear();

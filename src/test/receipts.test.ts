@@ -1,7 +1,7 @@
 /** Read receipts (MDN) and delivery reports (DSN): recognised, kept off the lists, shown on the sent message. */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseReceipt } from '../core/mime/parse.js';
+import { parseListUnsubscribe, parseReceipt, unsubscribeFromHtml } from '../core/mime/parse.js';
 import { mailFixture, msg } from './fixtures.js';
 
 const mdn = (orig: string, disposition = 'manual-action/MDN-sent-manually; displayed') => `From: Petr <petr@example.org>
@@ -119,4 +119,59 @@ test('receipts are hidden from the lists and shown on the message they confirm',
   await core.sync();
   const after = core.store.getSummary(own.id)!;
   assert.deepEqual(after.receipts?.map((r) => r.kind).sort(), ['delivered', 'read']);
+});
+
+// ------------------------------------------------------------------ newsletters: unsubscribe
+
+test('parseListUnsubscribe and unsubscribeFromHtml find how to leave a newsletter', () => {
+  assert.deepEqual(parseListUnsubscribe('<mailto:leave@list.example?subject=unsub>, <https://list.example/u?id=1>', 'List-Unsubscribe=One-Click'), {
+    url: 'https://list.example/u?id=1',
+    mailto: 'mailto:leave@list.example?subject=unsub',
+    oneClick: true,
+  });
+  assert.deepEqual(parseListUnsubscribe('<mailto:leave@list.example>'), { mailto: 'mailto:leave@list.example' });
+  assert.deepEqual(parseListUnsubscribe('<http://list.example/u>', 'List-Unsubscribe=One-Click'), { url: 'http://list.example/u' }, 'one click only over https');
+  assert.equal(parseListUnsubscribe('nothing here'), null);
+  assert.equal(parseListUnsubscribe(undefined), null);
+
+  const html = `<p><a href="https://shop.example/">E-shop</a></p>
+    <p>Nechcete už dostávat novinky? <a href="https://shop.example/newsletter/x?a=1&amp;b=2"><span>Odhlásit se z odběru</span></a></p>`;
+  assert.deepEqual(unsubscribeFromHtml(html), { url: 'https://shop.example/newsletter/x?a=1&b=2', fromBody: true });
+  assert.deepEqual(unsubscribeFromHtml('<a href="https://x.example/unsubscribe/123">here</a>'), { url: 'https://x.example/unsubscribe/123', fromBody: true });
+  assert.equal(unsubscribeFromHtml('<a href="https://bank.example/">Přihlásit se</a> <a href="mailto:x@y.cz">unsubscribe</a>'), null);
+  assert.equal(unsubscribeFromHtml(null), null);
+});
+
+test('newsletters carry their unsubscribe link in the message list', async () => {
+  const { core, account, inject } = fx;
+  await inject(`From: Novinky <news@shop.example>
+To: testuser@example.com
+Subject: Newsletter s hlavickou
+Message-ID: <nl-1@shop.example>
+Date: Wed, 09 Dec 2026 11:00:00 +0100
+List-Unsubscribe: <https://shop.example/u/1>,
+ <mailto:leave@shop.example>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Akce!
+`);
+  await inject(`From: Akce <akce@other.example>
+To: testuser@example.com
+Subject: Newsletter bez hlavicky
+Message-ID: <nl-2@other.example>
+Date: Wed, 09 Dec 2026 11:05:00 +0100
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<p>Sleva</p><a href="https://other.example/odhlasit?u=2">Odhlásit odběr</a>
+`);
+  await core.sync();
+  const find = (subject: string) => core.store.search({ accountId: account.id, folder: 'inbox', subject }).messages[0]!;
+  const withHeader = find('Newsletter s hlavickou');
+  assert.deepEqual(withHeader.unsubscribe, { url: 'https://shop.example/u/1', mailto: 'mailto:leave@shop.example', oneClick: true });
+  // the body may come in a later pass; the link in it is found once it is there
+  await core.getMessage(find('Newsletter bez hlavicky').id);
+  assert.deepEqual(core.store.getSummary(find('Newsletter bez hlavicky').id)!.unsubscribe, { url: 'https://other.example/odhlasit?u=2', fromBody: true });
 });

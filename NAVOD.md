@@ -127,7 +127,13 @@ vyber stejné místo.
 - **HTML | Text** přepíná zobrazení. Odkazy se otevírají ve webovém prohlížeči; po najetí myší na odkaz se jeho
   adresa ukáže vlevo dole (ověříš, kam opravdu vede). Pravé tlačítko na odkazu nabídne **Otevřít v prohlížeči**,
   **Kopírovat adresu odkazu** a **Kopírovat text odkazu**.
-- **⧉** v liště zprávy (nebo dvojklik na zprávu v seznamu) otevře zprávu v **samostatném okně**; můžeš v něm
+- **Nepřečtené zprávy** mají v seznamu modrou tečku, tučný text, modré datum a jemně modrý podklad.
+- **Newsletter:** když se z odběru dá odhlásit, je v řádku seznamu oranžové tlačítko **Odhlásit** (a v nabídce
+  na pravém tlačítku **Odhlásit odběr…**). Po potvrzení se odběr buď zruší hned (odesílatel to umí jedním
+  kliknutím), nebo se otevře jeho stránka v prohlížeči, kde odhlášení dokončíš, případně předvyplněný e-mail.
+- Pod hlavičkou zprávy jsou přepínače **HTML | Text | Zdroj**, „Vše od“ a přílohy. Ve široké čtečce jsou
+  vedle sebe (formát vždy vlevo), v úzké pod sebou.
+- Ikona **nového okna** v liště zprávy (nebo dvojklik na zprávu v seznamu) otevře zprávu v **samostatném okně**; můžeš v něm
   odpovídat, přesouvat i mazat.
 - **Obrázky z internetu** jsou zablokované (nemůžou prozradit, že jsi e-mail otevřel). Nad zprávou vybereš:
   **Zobrazit** (jen teď), **Vždy u této zprávy**, nebo **Vždy od odesílatele**. Volbu si aplikace pamatuje.
@@ -199,7 +205,9 @@ Když klikneš do vybraných zpráv, nabídka platí pro všechny vybrané.
 
 ### Výběr více zpráv
 
-- **Ctrl+klik** přidá zprávu do výběru, **Shift+klik** vybere rozsah, **Ctrl+A** vybere všechny načtené zprávy.
+- **Ctrl+klik** přidá zprávu do výběru, **Shift+klik** vybere rozsah, **Shift+↓ / Shift+↑** přidává do výběru
+  další zprávy z klávesnice (otevřená zpráva se nemění, procházené se neoznačí jako přečtené),
+  **Ctrl+A** vybere všechny načtené zprávy.
 - Nad seznamem se objeví lišta s akcemi (přečteno, archivovat, koš); **Esc** výběr zruší.
 
 ### Mazání a koš
@@ -243,6 +251,8 @@ Pravidla aplikace provádí sama na každou **novou** zprávu v Doručených, i 
 - **Použít na Doručené** pravidlo jednorázově provede na poště, která už v Doručených je. Když pravidlo
   ukládá přílohy a zároveň přesouvá do složky, uloží přílohy i ze starších zpráv, které už v té složce jsou.
 - U pravidla vidíš, kolikrát se použilo a kdy naposledy. Každou verzi najdeš v **Historii** a můžeš ji obnovit.
+- Pole **Filtrovat…** vpravo nahoře hledá v pokynech, pravidlech i návrzích podle textu (bez ohledu na
+  diakritiku). U pravidel jsou nahoře tvoje pravidla, pod nimi návrhy; na širokém monitoru vedle sebe.
 - **Exportovat / Importovat** uloží pokyny i pravidla do souboru JSON (záloha, přenos na jiný počítač).
 
 ### Návrhy z tvého chování
@@ -334,6 +344,7 @@ koncepty, odeslání, poznámky, automatické mazání koše. U většiny akcí 
 | Klávesa | Akce |
 |---|---|
 | **J / ↓**, **K / ↑** | další / předchozí zpráva |
+| **Shift+↓**, **Shift+↑** (**Shift+J / K**) | přidat do výběru další / předchozí zprávu |
 | **R** | odpovědět |
 | **A** | odpovědět všem |
 | **F** | přeposlat |

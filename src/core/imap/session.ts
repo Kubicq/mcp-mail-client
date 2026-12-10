@@ -12,6 +12,7 @@ import {
   parseHeaderBlock,
   parseMsgIdList,
   parseReceipt,
+  parseListUnsubscribe,
   parseSource,
   type BodyNode,
 } from '../mime/parse.js';
@@ -312,7 +313,7 @@ export class AccountSession {
             bodyStructure: true,
             size: true,
             internalDate: true,
-            headers: ['references', 'in-reply-to'],
+            headers: ['references', 'in-reply-to', 'list-unsubscribe', 'list-unsubscribe-post'],
           },
           { uid: true },
         )) {
@@ -423,6 +424,7 @@ export class AccountSession {
       flags: flagsFromSet(m.flags),
       hasAttachments: attachments.some((a) => !a.inline),
       attachments,
+      unsubscribe: parseListUnsubscribe(hdr['list-unsubscribe'], hdr['list-unsubscribe-post']),
     };
   }
 

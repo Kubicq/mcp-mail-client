@@ -3,7 +3,7 @@ import { Avatar } from './Avatar.js';
 import { api } from './api.js';
 import { TRASH_RETENTION, accountTint, accountHues } from './util.js';
 import { setLayout, useLayout } from './layout.js';
-import { PaperclipIcon } from './icons.js';
+import { PaperclipIcon, UnsubscribeIcon } from './icons.js';
 import type { AccountView, FolderView, MessageSummary } from './api.js';
 import type { Mailbox } from './Sidebar.js';
 import { FOLDER_LABEL, fmtDate, hue, initials, who } from './util.js';
@@ -98,6 +98,20 @@ function TrashBar({ account, count, guard, onChanged }: { account?: AccountView;
   );
 }
 
+/** "Odhlásit" on a newsletter's row; a click on it does not open the message. */
+function UnsubButton({ m, onUnsubscribe }: { m: MessageSummary; onUnsubscribe: (m: MessageSummary) => void }) {
+  return (
+    <button
+      className="row-unsub"
+      onClick={(e) => (e.stopPropagation(), onUnsubscribe(m))}
+      onDoubleClick={(e) => e.stopPropagation()}
+      title="Odhlásit odběr tohoto newsletteru"
+    >
+      <UnsubscribeIcon /> Odhlásit
+    </button>
+  );
+}
+
 export function MessageList(p: {
   list: { total: number; messages: MessageSummary[] };
   accounts: AccountView[];
@@ -113,6 +127,7 @@ export function MessageList(p: {
   onBulk: BulkActions;
   onTag: (tag: string) => void;
   onContextMenu: (e: React.MouseEvent, m: MessageSummary) => void;
+  onUnsubscribe: (m: MessageSummary) => void;
   guard: <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
   onAccountsChanged: () => void;
   onCloseTag: () => void;
@@ -255,6 +270,7 @@ export function MessageList(p: {
           return (
             <div
               key={m.id}
+              data-id={m.id}
               className={`row ${compact ? 'compact' : ''} ${hues.has(m.accountId) ? 'acc-tint' : ''} ${m.flags.seen ? '' : 'unread'} ${p.activeId === m.id ? 'active' : ''} ${p.selected.includes(m.id) ? 'selected' : ''}`}
               style={accountTint(hues, m.accountId)}
               onClick={(e) => click(e, m.id)}
@@ -284,12 +300,16 @@ export function MessageList(p: {
                       </span>
                     )}
                   </span>
-                  <span className="row-date">{fmtDate(m.date)}</span>
+                  <span className="row-date">
+                    {m.unsubscribe && <UnsubButton m={m} onUnsubscribe={p.onUnsubscribe} />}
+                    {fmtDate(m.date)}
+                  </span>
                 </div>
               ) : (
                 <div className="row-main">
                   <div className="row-top">
                     <span className="row-from">{shown}</span>
+                    {m.unsubscribe && <UnsubButton m={m} onUnsubscribe={p.onUnsubscribe} />}
                     <span className="row-date">{fmtDate(m.date)}</span>
                   </div>
                   <div className="row-subject">

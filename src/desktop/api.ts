@@ -201,6 +201,31 @@ export function createApi(
     setNativeTheme: (mode: 'system' | 'light' | 'dark') => {
       nativeTheme.themeSource = mode;
     },
+    /**
+     * Unsubscribe from a newsletter: done right away when the sender supports one click, else its
+     * web page opens in the browser, or (only a mailto address) a message to write is returned.
+     */
+    unsubscribe: async (id: number): Promise<{ kind: 'done' | 'opened'; url: string } | { kind: 'compose'; input: SendInput }> => {
+      const r = await core.unsubscribe(id);
+      if ('done' in r) return { kind: 'done', url: r.url };
+      if ('open' in r) {
+        if (!/^https?:/i.test(r.open)) throw new Error('Neplatný odkaz na odhlášení');
+        await shell.openExternal(r.open);
+        return { kind: 'opened', url: r.open };
+      }
+      const url = new URL(r.mailto);
+      const to = decodeURIComponent(url.pathname);
+      return {
+        kind: 'compose',
+        input: {
+          accountId: r.accountId,
+          to: [to],
+          subject: url.searchParams.get('subject') || 'unsubscribe',
+          text: url.searchParams.get('body') || '',
+          includeSignature: false,
+        },
+      };
+    },
     openExternal: (url: string) => {
       if (!/^(https?|mailto):/i.test(url)) throw new Error('Only http(s) and mailto links can be opened');
       return shell.openExternal(url);
