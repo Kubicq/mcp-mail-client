@@ -633,6 +633,13 @@ body.resizing-y * {
   background: var(--panel-2);
   padding-left: 4px;
 }
+.att-thumb {
+  height: 32px;
+  max-width: 64px;
+  object-fit: contain;
+  border-radius: 4px;
+  margin: 2px 4px 2px 0;
+}
 .att-open {
   border: none;
   background: none;

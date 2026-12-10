@@ -4,6 +4,31 @@ import { api, type AccountView, type SendInput } from './api.js';
 import { joinAddresses, parseAddresses } from './util.js';
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
+type Attachment = NonNullable<SendInput['attachments']>[number];
+
+const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp' };
+
+/** Files pasted from the clipboard (a screenshot, a copied picture or file) as attachments. */
+async function pastedFiles(data: DataTransfer): Promise<Attachment[]> {
+  const files = [...data.items].filter((i) => i.kind === 'file').map((i) => i.getAsFile()).filter((f): f is File => !!f);
+  const stamp = new Date().toISOString().slice(0, 19).replace('T', '-').replace(/:/g, '');
+  return Promise.all(
+    files.map(async (f, i) => {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      let bin = '';
+      for (let j = 0; j < buf.length; j += 0x8000) bin += String.fromCharCode(...buf.subarray(j, j + 0x8000));
+      const type = f.type || 'application/octet-stream';
+      // A screenshot comes as "image.png": give it a name that tells pastes apart.
+      const generic = !f.name || /^image\.\w+$/i.test(f.name);
+      const filename = generic ? `obrazek-${stamp}${files.length > 1 ? `-${i + 1}` : ''}.${EXT[type] ?? 'bin'}` : f.name;
+      return { filename, contentType: type, content: btoa(bin), encoding: 'base64' as const };
+    }),
+  );
+}
+
+/** Small preview of a pasted (or otherwise in-memory) picture attachment. */
+const thumb = (f: Attachment) =>
+  f.contentType?.startsWith('image/') && typeof f.content === 'string' && f.encoding === 'base64' ? `data:${f.contentType};base64,${f.content}` : null;
 
 /** Address input with suggestions from the contact history. */
 function AddressField({ label, value, onChange, autoFocus }: { label: string; value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
@@ -113,6 +138,12 @@ export function Compose(p: {
         className="compose"
         role="dialog"
         aria-label="Nová zpráva"
+        onPaste={(e) => {
+          // Pictures and files from the clipboard become attachments; plain text pastes as usual.
+          if (![...e.clipboardData.items].some((i) => i.kind === 'file')) return;
+          e.preventDefault();
+          void pastedFiles(e.clipboardData).then((add) => add.length && setFiles((cur) => [...cur, ...add]));
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') close();
           if (e.key === 'Enter' && e.ctrlKey) void send();
@@ -154,7 +185,7 @@ export function Compose(p: {
           <div className="attachments">
             {files.map((f, i) => (
               <span key={i} className="att">
-                <PaperclipIcon /> {f.filename}
+                {thumb(f) ? <img className="att-thumb" src={thumb(f)!} alt="" /> : <PaperclipIcon />} {f.filename}
                 <button className="icon" onClick={() => setFiles(files.filter((_, j) => j !== i))} aria-label="Odebrat">
                   ×
                 </button>
