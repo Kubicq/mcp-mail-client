@@ -5,6 +5,7 @@ import { DEFAULT_LAYOUT, setLayout, useLayout } from './layout.js';
 import type { AiPermissionLevel } from '../core/types.js';
 import { getTheme, setTheme, type ThemeMode } from './theme.js';
 import { HtmlBody } from './Reader.js';
+import { ACTIONS, comboLabel, comboOf, effective, normCombo, useShortcuts } from './shortcuts.js';
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
 
@@ -564,7 +565,6 @@ function AppearanceCard() {
         ))}
       </div>
       <LayoutChooser />
-      <p className="hint">Klávesové zkratky: j/k další/předchozí, r odpovědět, a všem, f přeposlat, e archivovat, # koš, s hvězdička, u nepřečtené, c nová zpráva, / hledat, Ctrl+Enter odeslat.</p>
     </div>
   );
 }
@@ -813,6 +813,106 @@ function SyncVault({ st, setSt, guard }: { st: SyncSt; setSt: (s: SyncSt) => voi
 
 /** Habit log: what the user does with inbox mail, from which rules are suggested. Local only. */
 /** Pictures of senders: automatic company logos on/off, forget the found ones. */
+/** Keys for every action: add, remove, back to the default. Saved at once and shared with other computers. */
+function ShortcutsCard({ guard }: { guard: Guard }) {
+  const bindings = useShortcuts();
+  const eff = effective(bindings);
+  const [capture, setCapture] = useState<string | null>(null);
+
+  const save = (next: Record<string, string[]>) => {
+    // Only what differs from the defaults is stored, so a later change of a default still reaches the user.
+    const changed: Record<string, string[]> = {};
+    for (const a of ACTIONS) {
+      const keys = next[a.id] ?? a.defaults;
+      if (keys.map(normCombo).join('|') !== a.defaults.map(normCombo).join('|')) changed[a.id] = keys.map(normCombo);
+    }
+    void guard(api.setShortcuts(changed), 'Zkratky uloženy');
+  };
+
+  useEffect(() => {
+    if (!capture) return;
+    const action = ACTIONS.find((a) => a.id === capture)!;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') return setCapture(null);
+      const combo = comboOf(e);
+      if (!combo) return; // a modifier alone: wait for the key
+      setCapture(null);
+      if (eff[action.id]!.includes(combo)) return;
+      const next = { ...eff };
+      const owner = ACTIONS.find((a) => a.id !== action.id && a.scope === action.scope && next[a.id]!.includes(combo));
+      if (owner) {
+        if (!confirm(`Zkratka ${comboLabel(combo)} už patří akci „${owner.label}“. Přesunout ji na „${action.label}“?`)) return;
+        next[owner.id] = next[owner.id]!.filter((k) => k !== combo);
+      }
+      next[action.id] = [...next[action.id]!, combo];
+      save(next);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
+
+  const groups = [...new Set(ACTIONS.map((a) => a.group))];
+  const anyChanged = Object.keys(bindings).length > 0;
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h2>Klávesové zkratky</h2>
+        {anyChanged && (
+          <button onClick={() => confirm('Vrátit všechny zkratky na výchozí?') && void guard(api.setShortcuts({}), 'Zkratky vráceny na výchozí')}>Obnovit výchozí</button>
+        )}
+      </div>
+      <table className="shortcuts">
+        <tbody>
+          {groups.map((g) => [
+            <tr key={g} className="sc-group">
+              <th colSpan={3}>{g}</th>
+            </tr>,
+            ...ACTIONS.filter((a) => a.group === g).map((a) => {
+              const keys = eff[a.id]!;
+              const custom = !!bindings[a.id];
+              return (
+                <tr key={a.id}>
+                  <td className="sc-label">
+                    {a.label}
+                    {a.scope === 'compose' && <span className="muted small"> · při psaní</span>}
+                  </td>
+                  <td className="sc-keys">
+                    {keys.map((k) => (
+                      <span key={k} className="kbd">
+                        {comboLabel(k)}
+                        <button className="icon" aria-label={`Odebrat ${comboLabel(k)}`} onClick={() => save({ ...eff, [a.id]: keys.filter((x) => x !== k) })}>
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    {!keys.length && <span className="muted small">bez zkratky</span>}
+                    <button className={`link sc-add ${capture === a.id ? 'on' : ''}`} onClick={() => setCapture(capture === a.id ? null : a.id)}>
+                      {capture === a.id ? 'Stiskni klávesy… (Esc zruší)' : '+ Přidat'}
+                    </button>
+                  </td>
+                  <td className="sc-reset">
+                    {custom && (
+                      <button className="link" title={`Výchozí: ${a.defaults.map(comboLabel).join(', ')}`} onClick={() => save({ ...eff, [a.id]: a.defaults })}>
+                        Výchozí
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            }),
+          ])}
+        </tbody>
+      </table>
+      <p className="hint">
+        Zkratky bez Ctrl a Alt fungují, jen když nepíšeš do pole. Esc vždy zavírá okna a ruší výběr. Zkratky se sdílejí s ostatními počítači, pokud máš zapnuté sdílení
+        nastavení.
+      </p>
+    </div>
+  );
+}
+
 function AvatarsCard({ guard }: { guard: Guard }) {
   const [s, setS] = useState<{ autoLogos: boolean } | null>(null);
   useEffect(() => void api.avatarSettings().then(setS), []);
@@ -925,6 +1025,7 @@ export function Settings(p: { accounts: AccountView[]; onChanged: () => void; gu
       {editing && <AccountEditor key={editing === 'new' ? 'new' : editing.id} account={editing === 'new' ? null : editing} onDone={done} guard={p.guard} notifyAdded={p.notify} />}
       <McpCard guard={p.guard} />
       <AppearanceCard />
+      <ShortcutsCard guard={p.guard} />
       <SyncCard guard={p.guard} />
       <HabitsCard guard={p.guard} />
       <AvatarsCard guard={p.guard} />

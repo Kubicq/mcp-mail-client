@@ -84,6 +84,9 @@ export function createApi(
     messageInlineHtml: async (id: number) => core.htmlWithInlineImages(await core.getMessage(id)),
     // remote images: allowed for one message or for a sender (remembered, shared with other computers)
     setRemoteImages: (id: number, scope: 'message' | 'sender', allowed: boolean) => core.setRemoteImages(id, scope, allowed),
+    // keyboard shortcuts changed from their defaults (shared with other computers)
+    shortcuts: () => core.shortcuts.get(),
+    setShortcuts: (bindings: Record<string, string[]>) => core.setShortcuts(bindings),
     // pictures of senders instead of initials
     avatars: (addresses: string[]) => core.avatars.forAddresses(addresses.slice(0, 500)),
     avatarInfo: (address: string) => core.avatars.info(address),

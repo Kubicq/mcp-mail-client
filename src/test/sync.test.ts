@@ -289,3 +289,19 @@ test('accounts travel sealed with the sync password; the other computer adds onl
   // The vault is rewritten only when something in it changes.
   assert.equal((await a.sync.syncNow()).wrote, false);
 });
+
+test('keyboard shortcuts travel between computers; the newest set wins, a reset too', async () => {
+  const a = await computer('a', ['x@firma.cz']);
+  const b = await computer('b', ['x@firma.cz']);
+  a.core.setShortcuts({ archive: ['e', 'Ctrl+E'], junk: [] });
+  await a.sync.syncNow();
+  assert.deepEqual((await b.sync.syncNow()).changed, ['klávesové zkratky']);
+  assert.deepEqual(b.core.shortcuts.get().bindings, { archive: ['e', 'Ctrl+E'], junk: [] });
+
+  await tick();
+  b.core.setShortcuts({});
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.deepEqual(a.core.shortcuts.get().bindings, {}, 'reset to defaults travels');
+  assert.deepEqual((await b.sync.syncNow()).changed, [], 'nothing bounces');
+});

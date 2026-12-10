@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PaperclipIcon } from './icons.js';
 import { api, type AccountView, type SendInput } from './api.js';
 import { joinAddresses, parseAddresses } from './util.js';
+import { comboOf, keymap, useShortcuts } from './shortcuts.js';
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
 type Attachment = NonNullable<SendInput['attachments']>[number];
@@ -84,6 +85,7 @@ export function Compose(p: {
   const [readReceipt, setReadReceipt] = useState(!!p.initial.requestReadReceipt);
   const [deliveryReceipt, setDeliveryReceipt] = useState(!!p.initial.requestDeliveryReceipt);
   const [busy, setBusy] = useState(false);
+  const keys = keymap(useShortcuts(), 'compose');
   const body = useRef<HTMLTextAreaElement>(null);
   const isReply = !!p.initial.replyToMessageId;
 
@@ -145,8 +147,13 @@ export function Compose(p: {
           void pastedFiles(e.clipboardData).then((add) => add.length && setFiles((cur) => [...cur, ...add]));
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') close();
-          if (e.key === 'Enter' && e.ctrlKey) void send();
+          if (e.key === 'Escape') return close();
+          const combo = comboOf(e.nativeEvent);
+          const id = combo ? keys.get(combo) : undefined;
+          if (id === 'send' || id === 'saveDraft') {
+            e.preventDefault();
+            if (!busy) void (id === 'send' ? send() : draft());
+          }
         }}
       >
         <header>
@@ -194,7 +201,7 @@ export function Compose(p: {
           </div>
         )}
         <footer>
-          <button className="primary" disabled={busy} onClick={send} title="Ctrl+Enter">
+          <button className="primary" disabled={busy} onClick={send} title={[...keys].filter(([, a]) => a === 'send').map(([k]) => k).join(', ')}>
             {busy ? 'Odesílám…' : 'Odeslat'}
           </button>
           <button disabled={busy} onClick={draft}>

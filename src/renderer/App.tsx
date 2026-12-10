@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, onChange, onHoverUrl, onOpenMessage, onOpenView, type AccountView, type FolderView, type MessageSummary, type SendInput } from './api.js';
+import { comboOf, keymap, useShortcuts } from './shortcuts.js';
 import { Sidebar, type Mailbox, type TagInfo } from './Sidebar.js';
 import { MessageList, type Filters } from './MessageList.js';
 import { Reader } from './Reader.js';
@@ -376,18 +377,14 @@ export function App() {
     return () => window.removeEventListener('mousedown', onDown, true);
   }, []);
 
-  // Keyboard shortcuts (ignored while typing).
+  // Keyboard shortcuts (set in Settings; ignored while typing).
+  const shortcuts = useShortcuts();
   useEffect(() => {
+    const keys = keymap(shortcuts, 'mail');
     const onKey = (e: KeyboardEvent) => {
       const t = e.target instanceof Element ? e.target : null;
       if (t?.closest('input, textarea, select, [contenteditable]') || compose) return;
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
-        if (view.kind !== 'mail' || lastClickInReader.current || !list.messages.length) return;
-        e.preventDefault();
-        setSelected(list.messages.map((m) => m.id));
-        return;
-      }
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const combo = comboOf(e);
       const msgs = list.messages;
       const i = msgs.findIndex((m) => m.id === activeId);
       const go = (d: number) => {
@@ -397,28 +394,34 @@ export function App() {
           setSelected([]);
         }
       };
-      const map: Record<string, () => void> = {
-        j: () => go(1),
-        ArrowDown: () => go(1),
-        k: () => go(-1),
-        ArrowUp: () => go(-1),
-        e: () => void actions.move('archive', 'Archivováno'),
-        '#': () => void actions.trash(),
-        Delete: () => void actions.trash(),
-        '!': () => void actions.move('junk', 'Označeno jako spam'),
-        r: () => void actions.reply(false),
-        a: () => void actions.reply(true),
-        f: () => void actions.forward(),
-        s: () => void actions.flag({ flagged: !msgs[i]?.flags.flagged }),
-        l: () => void actions.editTags(),
-        u: () => void actions.flag({ seen: false }),
-        c: newMessage,
-        '/': () => document.getElementById('search')?.focus(),
-        // Enter opens a draft for editing; on anything else it keeps its normal meaning (e.g. a focused button)
-        ...(msgs[i]?.folderSpecialUse === 'drafts' && !t?.closest('button') ? { Enter: () => void actions.editDraft() } : {}),
+      const run: Record<string, (() => void) | undefined> = {
+        next: () => go(1),
+        prev: () => go(-1),
+        first: () => go(-msgs.length),
+        last: () => go(msgs.length),
+        // in the reader, select-all selects its text as usual
+        selectAll: lastClickInReader.current || !msgs.length ? undefined : () => setSelected(msgs.map((m) => m.id)),
+        archive: () => void actions.move('archive', 'Archivováno'),
+        trash: () => void actions.trash(),
+        junk: () => void actions.move('junk', 'Označeno jako spam'),
+        reply: () => void actions.reply(false),
+        replyAll: () => void actions.reply(true),
+        forward: () => void actions.forward(),
+        flag: () => void actions.flag({ flagged: !msgs[i]?.flags.flagged }),
+        tags: () => void actions.editTags(),
+        unread: () => void actions.flag({ seen: false }),
+        read: () => void actions.flag({ seen: true }),
+        compose: newMessage,
+        search: () => document.getElementById('search')?.focus(),
+        sync: () => void syncNow(),
+        // opens a draft for editing; on anything else the key keeps its normal meaning (e.g. a focused button)
+        editDraft: msgs[i]?.folderSpecialUse === 'drafts' && !t?.closest('button') ? () => void actions.editDraft() : undefined,
+      };
+      const fixed: Record<string, (() => void) | undefined> = {
         Escape: () => (selected.length ? setSelected([]) : mailbox.tag ? closeTag() : filtersOn ? clearFilters() : undefined),
       };
-      const fn = map[e.key];
+      const id = combo ? keys.get(combo) : undefined;
+      const fn = (id ? run[id] : undefined) ?? (combo ? fixed[combo] : undefined);
       if (fn && view.kind === 'mail') {
         e.preventDefault();
         fn();

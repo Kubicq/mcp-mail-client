@@ -8,6 +8,7 @@ import type { Row } from './db/database.js';
 import type { AnnotationData } from './ai-store.js';
 import type { RemoteImageEntry } from './remote-images.js';
 import type { SharedAvatar } from './avatars.js';
+import type { ShortcutSettings } from './shortcuts.js';
 import type { AccountSettings, AiPolicy, ServerConfig } from './types.js';
 import { newSalt, open, passwordCode, seal, type Sealed } from './vault.js';
 
@@ -117,6 +118,8 @@ interface DeviceFile {
   remoteImages?: RemoteImageEntry[];
   /** Pictures the user set for senders (automatically found logos are not shared). */
   avatars?: SharedAvatar[];
+  /** Keyboard shortcuts changed from their defaults. */
+  shortcuts?: ShortcutSettings;
   /** Whole accounts sealed with the sync password (absent without one). */
   vault?: Sealed;
 }
@@ -465,6 +468,7 @@ export class SyncService {
       accounts: this.core.listAccounts().map((a) => ({ email: a.email.toLowerCase(), updatedAt: this.core.store.prefsUpdatedAt(a.id), prefs: sharedPrefs(a) })),
       remoteImages: this.core.remoteImages.list(),
       avatars: this.core.avatars.listManual(),
+      ...(this.core.shortcuts.get().updatedAt ? { shortcuts: this.core.shortcuts.get() } : {}),
     };
   }
 
@@ -629,6 +633,12 @@ export class SyncService {
     if (pics) {
       changed.push(`obrázky odesílatelů: ${pics} ${pics === 1 ? 'změna' : 'změn'}`);
       this.core.emit('change', this.core.store.recordChange('settings.updated', null, 'sync', { sync: true, avatars: true }));
+    }
+
+    const keys = others.map((d) => d.shortcuts).filter((s): s is ShortcutSettings => !!s?.updatedAt).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))[0];
+    if (this.core.shortcuts.merge(keys)) {
+      changed.push('klávesové zkratky');
+      this.core.emit('change', this.core.store.recordChange('settings.updated', null, 'sync', { sync: true, shortcuts: true }));
     }
 
     // Shared account settings (AI permissions, signatures, trash), matched by e-mail address.

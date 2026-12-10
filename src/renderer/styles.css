@@ -633,6 +633,61 @@ body.resizing-y * {
   background: var(--panel-2);
   padding-left: 4px;
 }
+.shortcuts {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.shortcuts td,
+.shortcuts th {
+  padding: 4px 6px;
+  vertical-align: middle;
+}
+.shortcuts .sc-group th {
+  text-align: left;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding-top: 12px;
+}
+.shortcuts tr:not(.sc-group) td {
+  border-top: 1px solid var(--border);
+}
+.shortcuts .sc-label {
+  width: 40%;
+}
+.shortcuts .sc-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.shortcuts .sc-reset {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 2px 1px 7px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--panel-2);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+.kbd .icon {
+  padding: 0 4px;
+  line-height: 1;
+}
+.sc-add.on {
+  color: var(--accent);
+  font-weight: 600;
+}
 .att-thumb {
   height: 32px;
   max-width: 64px;

@@ -11,6 +11,7 @@ import { PlaybookStore, ruleMatches, extList, UNSAFE_EXT, type MatchableMessage,
 import { stripQuoted } from './extract.js';
 import { HabitStore, actionFor, type RecordedAction } from './habits.js';
 import { RemoteImageStore, type RemoteImagePermission } from './remote-images.js';
+import { ShortcutStore, type ShortcutSettings } from './shortcuts.js';
 import { AvatarStore } from './avatars.js';
 import type { LogoFinder } from './logo-finder.js';
 import { discoverAccount, type DiscoverDeps, type DiscoveredConfig } from './discover.js';
@@ -145,6 +146,7 @@ export class EmailCore extends EventEmitter<CoreEvents> {
   readonly habits: HabitStore;
   /** Messages and senders whose remote images the user allowed. */
   readonly remoteImages: RemoteImageStore;
+  readonly shortcuts: ShortcutStore;
   /** Pictures of senders: the user's own and automatically found company logos. */
   readonly avatars: AvatarStore;
   readonly dataDir: string;
@@ -163,6 +165,7 @@ export class EmailCore extends EventEmitter<CoreEvents> {
     this.habits = new HabitStore(db);
     this.habits.purge();
     this.remoteImages = new RemoteImageStore(db);
+    this.shortcuts = new ShortcutStore(db);
     this.avatars = new AvatarStore(db, {
       finder: opts.logoFinder,
       onChange: (auto) => this.emit('change', this.store.recordChange('settings.updated', null, 'avatars', { avatars: true, auto })),
@@ -892,6 +895,13 @@ export class EmailCore extends EventEmitter<CoreEvents> {
   }
 
   /** Whether this message may load remote images (allowed for it, or for its sender). */
+  /** Save the keyboard shortcuts (changed ones only; {} = all defaults). Shared with other computers. */
+  setShortcuts(bindings: Record<string, string[]>): ShortcutSettings {
+    const s = this.shortcuts.set(bindings);
+    this.emit('change', this.store.recordChange('settings.updated', null, 'shortcuts', { shortcuts: true }));
+    return s;
+  }
+
   remoteImagesFor(id: number): RemoteImagePermission {
     const m = this.store.getSummary(id);
     return m ? this.remoteImages.permission(m) : { message: false, sender: false };
