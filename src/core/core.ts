@@ -16,7 +16,8 @@ import { AvatarStore } from './avatars.js';
 import type { LogoFinder } from './logo-finder.js';
 import { discoverAccount, type DiscoverDeps, type DiscoveredConfig } from './discover.js';
 import { AccountSession, imapFlagNames } from './imap/session.js';
-import { FileSecretStore, secretKey, type SecretStore } from './secrets.js';
+import { secretKey, type SecretStore } from './secrets.js';
+import { defaultSecretStore } from './winSafeStorage.js';
 import { buildRaw, extractSignatureHtml, plainSignature, smtpSend, smtpVerify } from './smtp/compose.js';
 import type {
   Account,
@@ -170,7 +171,7 @@ export class EmailCore extends EventEmitter<CoreEvents> {
       finder: opts.logoFinder,
       onChange: (auto) => this.emit('change', this.store.recordChange('settings.updated', null, 'avatars', { avatars: true, auto })),
     });
-    this.secrets = opts.secrets ?? new FileSecretStore(this.dataDir);
+    this.secrets = opts.secrets ?? defaultSecretStore(this.dataDir);
     this.log = opts.log ?? (() => undefined);
     this.discoverDeps = opts.discover ?? {};
   }
