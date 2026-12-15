@@ -2035,21 +2035,16 @@ button.link.danger-link {
 .row.acc-tint.active {
   background: var(--row-active);
 }
-/* The open message, and where it lives in the sidebar: a thin frame in its account's color
-   (the app accent with a single account). */
+/* The open message, and where it lives in the sidebar: the left bar in its account's color
+   gets a bit thicker (the app accent with a single account). */
 .row.active {
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1.5px var(--acc-line, var(--accent)), inset 4px 0 var(--acc-line, var(--accent));
+  box-shadow: inset 6px 0 var(--acc-line, var(--accent));
 }
-.row.active.selected {
-  box-shadow: inset 0 0 0 1.5px var(--acc-line, var(--accent)), inset 4px 0 var(--accent);
-}
-.sidebar section.holds-open {
-  box-shadow: 0 0 0 1.5px var(--acc-line, var(--accent));
-  border-radius: 6px;
+.sidebar section.acc-section.holds-open {
+  border-left-width: 6px;
 }
 .nav-item.holds-open {
-  box-shadow: inset 0 0 0 1.5px var(--acc-line, var(--accent));
+  box-shadow: inset 4px 0 var(--acc-line, var(--accent));
 }
 .row.acc-tint.selected {
   background: var(--row-selected);
