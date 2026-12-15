@@ -4,3 +4,6 @@ dist/
 .data/
 .env
 release/
+
+# Claude Code – osobní nastavení
+.claude/settings.local.json
