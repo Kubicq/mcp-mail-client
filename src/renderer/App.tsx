@@ -522,6 +522,10 @@ export function App() {
         version={version}
         updateAvailable={updateAvailable}
         onAbout={openAbout}
+        openAt={(() => {
+          const m = activeId ? list.messages.find((x) => x.id === activeId) : undefined;
+          return m ? { accountId: m.accountId, folder: m.folder } : undefined;
+        })()}
         onFolderMenu={(e, accountId, folder) => {
           e.preventDefault();
           setFolderCtx({ x: e.clientX, y: e.clientY, accountId, folder });

@@ -2035,6 +2035,22 @@ button.link.danger-link {
 .row.acc-tint.active {
   background: var(--row-active);
 }
+/* The open message, and where it lives in the sidebar: a thin frame in its account's color
+   (the app accent with a single account). */
+.row.active {
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1.5px var(--acc-line, var(--accent)), inset 4px 0 var(--acc-line, var(--accent));
+}
+.row.active.selected {
+  box-shadow: inset 0 0 0 1.5px var(--acc-line, var(--accent)), inset 4px 0 var(--accent);
+}
+.sidebar section.holds-open {
+  box-shadow: 0 0 0 1.5px var(--acc-line, var(--accent));
+  border-radius: 6px;
+}
+.nav-item.holds-open {
+  box-shadow: inset 0 0 0 1.5px var(--acc-line, var(--accent));
+}
 .row.acc-tint.selected {
   background: var(--row-selected);
   box-shadow: inset 3px 0 var(--accent);

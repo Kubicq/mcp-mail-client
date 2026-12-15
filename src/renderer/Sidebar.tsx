@@ -93,6 +93,8 @@ export function Sidebar(p: {
   version?: string;
   updateAvailable?: string | null;
   onAbout: () => void;
+  /** Where the open message lives: its account and folder get outlined in the account's color. */
+  openAt?: { accountId: string; folder: string };
   /** Right-click on a folder of an account. */
   onFolderMenu?: (e: React.MouseEvent, accountId: string, folder: FolderView) => void;
 }) {
@@ -105,8 +107,8 @@ export function Sidebar(p: {
       .filter((f) => f.specialUse === use)
       .reduce((s, f) => s + f.unread, 0);
 
-  const item = (label: string, icon: string, active: boolean, onClick: () => void, badge?: number, title?: string, onMenu?: (e: React.MouseEvent) => void) => (
-    <button className={`nav-item ${active ? 'active' : ''}`} onClick={onClick} onContextMenu={onMenu} title={title ?? label}>
+  const item = (label: string, icon: string, active: boolean, onClick: () => void, badge?: number, title?: string, onMenu?: (e: React.MouseEvent) => void, holds?: boolean) => (
+    <button className={`nav-item ${active ? 'active' : ''} ${holds ? 'holds-open' : ''}`} onClick={onClick} onContextMenu={onMenu} title={title ?? label}>
       <span className="nav-icon" aria-hidden>
         {icon}
       </span>
@@ -153,7 +155,7 @@ export function Sidebar(p: {
           const other = fs.filter((f) => !special.includes(f));
           const folded = collapsed.has(a.id);
           return (
-            <section key={a.id} className={tint ? 'acc-section acc-tint' : undefined} style={tint}>
+            <section key={a.id} className={`${tint ? 'acc-section acc-tint' : ''} ${p.openAt?.accountId === a.id ? 'holds-open' : ''}`} style={tint}>
               <SectionHead
                 id={a.id}
                 collapsed={folded}
@@ -176,11 +178,12 @@ export function Sidebar(p: {
                   f.specialUse === 'inbox' || f.specialUse === 'junk' ? f.unread : f.specialUse === 'drafts' ? f.total : undefined,
                   undefined,
                   p.onFolderMenu && ((e) => p.onFolderMenu!(e, a.id, f)),
+                  p.openAt?.accountId === a.id && p.openAt.folder === f.path,
                 ),
               )}
               {!folded && other.map((f) => (
                 <div key={f.path} style={{ paddingLeft: `${Math.max(0, f.path.split(f.delimiter).length - 1) * 12}px` }}>
-                  {item(f.name, '▸', isMail && p.mailbox.accountId === a.id && p.mailbox.folder === f.path, () => p.onMailbox({ accountId: a.id, folder: f.path }), f.unread, f.path, p.onFolderMenu && ((e) => p.onFolderMenu!(e, a.id, f)))}
+                  {item(f.name, '▸', isMail && p.mailbox.accountId === a.id && p.mailbox.folder === f.path, () => p.onMailbox({ accountId: a.id, folder: f.path }), f.unread, f.path, p.onFolderMenu && ((e) => p.onFolderMenu!(e, a.id, f)), p.openAt?.accountId === a.id && p.openAt.folder === f.path)}
                 </div>
               ))}
             </section>
