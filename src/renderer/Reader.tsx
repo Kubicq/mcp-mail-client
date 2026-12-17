@@ -11,6 +11,7 @@ import { FOLDER_LABEL, PRIORITY_LABEL, fmtDate, fmtSize, full, hue, initials, wh
 import { Tag, visibleTags } from './Tag.js';
 import { Receipts } from './Receipts.js';
 import { SourceView } from './SourceView.js';
+import { TrackButton } from './MessageList.js';
 
 type Guard = <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
 
@@ -505,6 +506,7 @@ export function Reader(p: {
         {/* The controls under the header. A narrow reader: one group per row, all on the left, the format
             switch last before the attachments. A wide one: the groups side by side, the format switch first. */}
         <div className="msg-bar">
+          <TrackButton m={m} className="track-chip" />
           {foreignSender && (
             <span className="rule-bar">
                 <span className="muted small">Vše od:</span>

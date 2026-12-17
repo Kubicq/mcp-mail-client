@@ -408,7 +408,7 @@ export class EmailCore extends EventEmitter<CoreEvents> {
       const step = () => {
         let n = 0;
         try {
-          n = this.store.backfillUnsubscribe();
+          n = this.store.backfillUnsubscribe() + this.store.backfillTracking();
         } catch (e) {
           this.log('unsubscribe backfill failed', (e as Error).message);
         }

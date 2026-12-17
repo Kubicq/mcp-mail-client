@@ -3,7 +3,7 @@ import { Avatar } from './Avatar.js';
 import { api } from './api.js';
 import { TRASH_RETENTION, accountTint, accountHues } from './util.js';
 import { setLayout, useLayout } from './layout.js';
-import { PaperclipIcon, UnsubscribeIcon } from './icons.js';
+import { PaperclipIcon, TruckIcon, UnsubscribeIcon } from './icons.js';
 import type { AccountView, FolderView, MessageSummary } from './api.js';
 import type { Mailbox } from './Sidebar.js';
 import { FOLDER_LABEL, fmtDate, hue, initials, who } from './util.js';
@@ -54,6 +54,39 @@ function DensityToggle() {
     >
       ☰
     </button>
+  );
+}
+
+/** List orders offered in the sort menu: value = "<sort key>:<order>" for the search query. */
+export const SORTS: [string, string][] = [
+  ['date:newest', 'Nejnovější'],
+  ['date:oldest', 'Nejstarší'],
+  ['from:newest', 'Odesílatel A–Z'],
+  ['from:oldest', 'Odesílatel Z–A'],
+  ['subject:newest', 'Předmět A–Z'],
+  ['subject:oldest', 'Předmět Z–A'],
+  ['size:newest', 'Největší'],
+  ['size:oldest', 'Nejmenší'],
+];
+
+/** Sort order of the list; remembered with the layout. */
+function SortSelect() {
+  const sort = useLayout().sort;
+  const valid = SORTS.some(([v]) => v === sort) ? sort : 'date:newest';
+  return (
+    <select
+      className={`chip sort-select ${valid !== 'date:newest' ? 'on' : ''}`}
+      value={valid}
+      onChange={(e) => setLayout({ sort: e.target.value })}
+      title="Řazení zpráv"
+      aria-label="Řazení zpráv"
+    >
+      {SORTS.map(([v, label]) => (
+        <option key={v} value={v}>
+          {label}
+        </option>
+      ))}
+    </select>
   );
 }
 
@@ -108,6 +141,22 @@ function UnsubButton({ m, onUnsubscribe }: { m: MessageSummary; onUnsubscribe: (
       title="Odhlásit odběr tohoto newsletteru"
     >
       <UnsubscribeIcon /> Odhlásit
+    </button>
+  );
+}
+
+/** "Sledovat" on a shipping e-mail's row: opens the carrier's tracking page; a click does not open the message. */
+export function TrackButton({ m, className = 'row-track' }: { m: Pick<MessageSummary, 'tracking'>; className?: string }) {
+  const t = m.tracking;
+  if (!t) return null;
+  return (
+    <button
+      className={className}
+      onClick={(e) => (e.stopPropagation(), void api.openExternal(t.url))}
+      onDoubleClick={(e) => e.stopPropagation()}
+      title={`Sledovat zásilku${t.carrier ? ` (${t.carrier}${t.number ? ` ${t.number}` : ''})` : ''} v prohlížeči`}
+    >
+      <TruckIcon /> Sledovat
     </button>
   );
 }
@@ -202,6 +251,7 @@ export function MessageList(p: {
           {chip('unread', 'Nepřečtené', 'Zobrazit jen nepřečtené zprávy')}
           {chip('flagged', '★', 'Zobrazit jen zprávy s hvězdičkou')}
           {chip('attachments', <PaperclipIcon />, 'Zobrazit jen zprávy s přílohou')}
+          <SortSelect />
           {p.filters.text && (
             <button className={`chip ${p.filters.everywhere ? 'on' : ''}`} onClick={() => p.onFilters({ ...p.filters, everywhere: !p.filters.everywhere })} title="Hledat ve všech složkách, ne jen v této">
               Všude
@@ -213,20 +263,44 @@ export function MessageList(p: {
             </button>
           )}
         </div>
-        <div className="list-title">
-          {p.mailbox.tag ? (
-            <strong className="list-tag-title">
-              <span className="tag-dot" style={tagStyle(p.mailbox.tag)} aria-hidden />
-              {p.mailbox.tag}
-              <button className="icon close-tag" onClick={p.onCloseTag} title="Zrušit filtr štítku a vrátit se do složky (Esc)" aria-label="Zrušit filtr štítku">
-                ×
+        {/* The selection bar takes the title's place, so the list does not jump down. */}
+        {p.selected.length > 1 ? (
+          <div className="bulkbar">
+            <span>
+              Vybráno {p.selected.length}
+              {p.selected.length === p.list.messages.length && p.list.total > p.list.messages.length && (
+                <span className="muted"> (načtené; celkem {p.list.total})</span>
+              )}
+            </span>
+            <button onClick={() => p.onBulk.flag({ seen: true }, 'Označeno jako přečtené')}>Přečteno</button>
+            <button onClick={() => p.onBulk.move('archive', 'Archivováno')}>Archivovat</button>
+            {p.selected.every((id) => p.list.messages.find((m) => m.id === id)?.folderSpecialUse === 'trash') ? (
+              <button className="danger" onClick={() => p.onBulk.trash()}>
+                Smazat trvale
               </button>
-            </strong>
-          ) : (
-            <strong>{p.filters.text && p.filters.everywhere ? 'Výsledky hledání' : title}</strong>
-          )}
-          <span className="muted">{p.list.total}</span>
-        </div>
+              ) : (
+              <button onClick={() => p.onBulk.trash()}>Koš</button>
+            )}
+            <button className="link" onClick={() => p.onSelect([])}>
+              Zrušit
+            </button>
+          </div>
+        ) : (
+          <div className="list-title">
+            {p.mailbox.tag ? (
+              <strong className="list-tag-title">
+                <span className="tag-dot" style={tagStyle(p.mailbox.tag)} aria-hidden />
+                {p.mailbox.tag}
+                <button className="icon close-tag" onClick={p.onCloseTag} title="Zrušit filtr štítku a vrátit se do složky (Esc)" aria-label="Zrušit filtr štítku">
+                  ×
+                </button>
+              </strong>
+              ) : (
+              <strong>{p.filters.text && p.filters.everywhere ? 'Výsledky hledání' : title}</strong>
+            )}
+            <span className="muted">{p.list.total}</span>
+          </div>
+        )}
       </header>
 
       {folder?.specialUse === 'trash' && p.mailbox.accountId && (
@@ -236,29 +310,6 @@ export function MessageList(p: {
           guard={p.guard}
           onChanged={p.onAccountsChanged}
         />
-      )}
-
-      {p.selected.length > 1 && (
-        <div className="bulkbar">
-          <span>
-            Vybráno {p.selected.length}
-            {p.selected.length === p.list.messages.length && p.list.total > p.list.messages.length && (
-              <span className="muted"> (načtené; celkem {p.list.total})</span>
-            )}
-          </span>
-          <button onClick={() => p.onBulk.flag({ seen: true }, 'Označeno jako přečtené')}>Přečteno</button>
-          <button onClick={() => p.onBulk.move('archive', 'Archivováno')}>Archivovat</button>
-          {p.selected.every((id) => p.list.messages.find((m) => m.id === id)?.folderSpecialUse === 'trash') ? (
-            <button className="danger" onClick={() => p.onBulk.trash()}>
-              Smazat trvale
-            </button>
-          ) : (
-            <button onClick={() => p.onBulk.trash()}>Koš</button>
-          )}
-          <button className="link" onClick={() => p.onSelect([])}>
-            Zrušit
-          </button>
-        </div>
       )}
 
       <div className="rows" ref={listRef}>
@@ -301,6 +352,7 @@ export function MessageList(p: {
                     )}
                   </span>
                   <span className="row-date">
+                    <TrackButton m={m} />
                     {m.unsubscribe && <UnsubButton m={m} onUnsubscribe={p.onUnsubscribe} />}
                     {fmtDate(m.date)}
                   </span>
@@ -309,6 +361,7 @@ export function MessageList(p: {
                 <div className="row-main">
                   <div className="row-top">
                     <span className="row-from">{shown}</span>
+                    <TrackButton m={m} />
                     {m.unsubscribe && <UnsubButton m={m} onUnsubscribe={p.onUnsubscribe} />}
                     <span className="row-date">{fmtDate(m.date)}</span>
                   </div>

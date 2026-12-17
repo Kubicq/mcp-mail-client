@@ -12,12 +12,14 @@ export interface Layout {
   chatWidth: number;
   /** Message list rows: full (avatar, subject, snippet, tags) or compact (one or two lines). */
   density: 'comfortable' | 'compact';
+  /** Message list order, as "<key>:<direction>" (see SORTS in MessageList). */
+  sort: string;
 }
 
-export const DEFAULT_LAYOUT: Layout = { orientation: 'columns', sidebarWidth: 232, listWidth: 380, listHeight: 320, chatWidth: 380, density: 'comfortable' };
+export const DEFAULT_LAYOUT: Layout = { orientation: 'columns', sidebarWidth: 232, listWidth: 380, listHeight: 320, chatWidth: 380, density: 'comfortable', sort: 'date:newest' };
 
 /** Allowed range of each size (px). */
-export const LIMITS: Record<Exclude<keyof Layout, 'orientation' | 'density'>, [number, number]> = {
+export const LIMITS: Record<Exclude<keyof Layout, 'orientation' | 'density' | 'sort'>, [number, number]> = {
   sidebarWidth: [170, 420],
   listWidth: [260, 900],
   listHeight: [140, 900],

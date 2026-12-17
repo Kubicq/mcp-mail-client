@@ -151,3 +151,15 @@ export function UnsubscribeIcon(p: IconProps) {
     </Svg>
   );
 }
+
+/** Parcel tracking: a delivery truck. */
+export function TruckIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M1 4h13v12H1z" />
+      <path d="M14 8h4l4 4v4h-8z" />
+      <circle cx="5.5" cy="18.5" r="2" />
+      <circle cx="17.5" cy="18.5" r="2" />
+    </Svg>
+  );
+}

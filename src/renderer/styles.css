@@ -405,19 +405,39 @@ body.resizing-y * {
   border-color: var(--accent);
   color: var(--accent);
 }
-.list-title {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-top: 4px;
-}
+.list-title,
 .bulkbar {
   display: flex;
   align-items: center;
+  margin-top: 4px;
+  /* Same height for the title and the selection bar that replaces it, so the list never jumps. */
+  height: 26px;
+}
+.list-title {
+  justify-content: space-between;
+}
+.bulkbar {
   gap: 6px;
-  padding: 6px 12px;
+  margin-left: -6px;
+  margin-right: -6px;
+  padding: 0 6px;
+  border-radius: 6px;
   background: var(--accent-soft);
   font-size: 13px;
+}
+.bulkbar > span {
+  margin-right: 2px;
+  white-space: nowrap;
+}
+.bulkbar button {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+.sort-select {
+  width: auto;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
 .rows {
   flex: 1;
@@ -634,7 +654,8 @@ body.resizing-y * {
   display: flex;
   gap: 10px;
   align-items: center;
-  margin: 8px 0 6px;
+  /* Room between the sender block and the controls below it. */
+  margin: 8px 0 16px;
   line-height: 1.35;
 }
 .msg-head .avatar.big {
@@ -658,6 +679,9 @@ body.resizing-y * {
   margin-left: 0;
 }
 .msg-bar .rule-bar {
+  order: 1;
+}
+.msg-bar .track-chip {
   order: 1;
 }
 .msg-bar .remote-note {
@@ -2539,4 +2563,39 @@ button.thread-row:hover {
 }
 .row-c .row-unsub {
   margin-left: 0;
+}
+
+/* "Sledovat" on a shipping e-mail: the carrier's tracking page */
+.row-track,
+.track-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 999px;
+}
+.row-track {
+  margin-left: auto;
+  padding: 0 8px;
+  height: 20px;
+  font-size: 11px;
+}
+.row-track + .row-unsub,
+.row-c .row-track {
+  margin-left: 0;
+}
+.track-chip {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.row-track:hover,
+.track-chip:hover {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
 }

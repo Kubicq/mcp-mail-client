@@ -14,6 +14,7 @@ import { Splitter } from './Splitter.js';
 import { NewFolderDialog, RenameFolderDialog } from './FolderSelect.js';
 import { TagDialog } from './TagDialog.js';
 import { useLayout } from './layout.js';
+import type { SortKey } from '../core/types.js';
 import { ContextMenu, type MenuItem } from './ContextMenu.js';
 import { QuickRuleDialog, domainOf, type QuickRuleRequest } from './QuickRule.js';
 import { FOLDER_LABEL, folderLabels } from './util.js';
@@ -36,6 +37,7 @@ export function App() {
   const [filters, setFilters] = useState<Filters>({ text: '' });
   const [list, setList] = useState<{ total: number; messages: MessageSummary[] }>({ total: 0, messages: [] });
   const [limit, setLimit] = useState(PAGE);
+  const [sortKey, sortOrder] = useLayout().sort.split(':');
   const [selected, setSelected] = useState<number[]>([]);
   const [activeId, setActiveId] = useState<number | null>(STANDALONE);
   const [compose, setComposeState] = useState<SendInput | null>(null);
@@ -103,10 +105,12 @@ export function App() {
       unread: filters.unread || undefined,
       flagged: filters.flagged || undefined,
       hasAttachment: filters.attachments || undefined,
+      sort: sortKey as SortKey,
+      order: sortOrder as 'newest' | 'oldest',
       limit,
     });
     setList(r);
-  }, [mailbox, filters, limit]);
+  }, [mailbox, filters, limit, sortKey, sortOrder]);
 
   useEffect(() => {
     void loadAccounts();

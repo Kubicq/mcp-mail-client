@@ -43,6 +43,7 @@ function brief(m: MessageSummary) {
     answered: m.flags.answered,
     tags: visibleTags(m.flags.keywords).length ? visibleTags(m.flags.keywords) : undefined,
     attachments: m.hasAttachments || undefined,
+    tracking: m.tracking ?? undefined,
     threadId: m.threadId,
   };
 }
@@ -283,9 +284,9 @@ export function createMcpServer(core: EmailCore, opts: { client?: string } = {})
   tool(
     'search_messages',
     'Search the local mail cache (all accounts unless account_id). Newest first. Returns compact summaries and the total count; page with offset.',
-    { ...searchShape, limit: z.number().int().min(1).max(200).optional().describe('Default 25'), offset: z.number().int().min(0).optional(), order: z.enum(['newest', 'oldest']).optional() },
+    { ...searchShape, limit: z.number().int().min(1).max(200).optional().describe('Default 25'), offset: z.number().int().min(0).optional(), order: z.enum(['newest', 'oldest']).optional(), sort: z.enum(['date', 'from', 'subject', 'size']).optional().describe('Default date. For from/subject, order "newest" = A–Z; for size, "newest" = largest first') },
     (a) => {
-      const r = core.search({ ...toQuery(a), limit: a.limit ?? 25, offset: a.offset, order: a.order });
+      const r = core.search({ ...toQuery(a), limit: a.limit ?? 25, offset: a.offset, order: a.order, sort: a.sort });
       return { total: r.total, offset: a.offset ?? 0, messages: r.messages.map(brief) };
     },
     { readOnly: true },

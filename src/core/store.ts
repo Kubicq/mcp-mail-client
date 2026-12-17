@@ -15,9 +15,11 @@ import type {
   SearchQuery,
   SearchResult,
   SpecialUse,
+  Tracking,
   Unsubscribe,
 } from './types.js';
 import { unsubscribeFromHtml } from './mime/parse.js';
+import { findTracking } from './tracking.js';
 
 const json = <T>(s: unknown, fallback: T): T => {
   if (typeof s !== 'string') return fallback;
@@ -32,6 +34,12 @@ const json = <T>(s: unknown, fallback: T): T => {
 const unsubscribeOf = (s: string | null): Unsubscribe | null => {
   const u = json<Unsubscribe | null>(s, null);
   return u && (u.url || u.mailto) ? u : null;
+};
+
+/** The stored tracking JSON as shown: null when there is none ('{}') or it was not looked for yet. */
+const trackingOf = (s: string | null): Tracking | null => {
+  const t = json<Tracking | null>(s, null);
+  return t && t.url ? t : null;
 };
 
 /** Row shape written by the sync engine when a message header arrives. */
@@ -418,6 +426,7 @@ export class Store {
         id,
       ]);
       this.fillUnsubscribe(id, b.html, b.unsubscribe);
+      this.fillTracking(id, b.text, b.html);
       if (b.attachments) {
         this.replaceAttachments(id, b.attachments);
         this.db.run('UPDATE messages SET has_attachments = ? WHERE id = ?', [
@@ -461,6 +470,35 @@ export class Store {
     return rows.length;
   }
 
+  /** The parcel tracking link of a shipping e-mail; '{}' when there is none, so it is not looked at again. */
+  private fillTracking(id: number, text: string, html: string | null): void {
+    const r = this.db.get<{ from_addr: string | null; from_name: string | null; subject: string | null }>(
+      'SELECT from_addr, from_name, subject FROM messages WHERE id = ?',
+      [id],
+    );
+    const t = findTracking({ fromAddress: r?.from_addr, fromName: r?.from_name, subject: r?.subject, text, html });
+    this.db.run('UPDATE messages SET tracking_json = ? WHERE id = ?', [JSON.stringify(t ?? {}), id]);
+  }
+
+  /**
+   * Messages downloaded before tracking links were looked for: look in their stored body, a batch at
+   * a time. Returns how many were done (0 = nothing left).
+   */
+  backfillTracking(limit = 200): number {
+    const rows = this.db.all<{ id: number; from_addr: string | null; from_name: string | null; subject: string | null; body_text: string | null; body_html: string | null }>(
+      'SELECT id, from_addr, from_name, subject, body_text, body_html FROM messages WHERE tracking_json IS NULL AND body_fetched = 1 LIMIT ?',
+      [limit],
+    );
+    if (!rows.length) return 0;
+    this.db.transaction(() => {
+      for (const r of rows) {
+        const t = findTracking({ fromAddress: r.from_addr, fromName: r.from_name, subject: r.subject, text: r.body_text, html: r.body_html });
+        this.db.run('UPDATE messages SET tracking_json = ? WHERE id = ?', [JSON.stringify(t ?? {}), r.id]);
+      }
+    });
+    return rows.length;
+  }
+
   setFlags(id: number, f: MessageFlags): void {
     this.db.run('UPDATE messages SET seen = ?, flagged = ?, answered = ?, draft = ?, keywords_json = ? WHERE id = ?', [
       f.seen,
@@ -496,7 +534,7 @@ export class Store {
 
   private summarySelect = `SELECT m.id, m.account_id, m.uid, m.message_id, m.thread_id, m.subject, m.from_name,
       m.from_addr, m.to_json, m.cc_json, m.date, m.seen, m.flagged, m.answered, m.draft, m.keywords_json,
-      m.has_attachments, m.snippet, m.size, m.unsubscribe_json, f.path AS folder_path, f.special_use AS folder_special
+      m.has_attachments, m.snippet, m.size, m.unsubscribe_json, m.tracking_json, f.path AS folder_path, f.special_use AS folder_special
     FROM messages m JOIN folders f ON f.id = m.folder_id`;
 
   private rowToSummary(r: Row): MessageSummary {
@@ -524,6 +562,7 @@ export class Store {
       snippet: r['snippet'] as string,
       size: r['size'] as number,
       unsubscribe: unsubscribeOf(r['unsubscribe_json'] as string | null),
+      tracking: trackingOf(r['tracking_json'] as string | null),
     };
   }
 
@@ -696,7 +735,17 @@ export class Store {
     const total = Number(
       this.db.get(`SELECT COUNT(*) AS c FROM messages m JOIN folders f ON f.id = m.folder_id ${w}`, p)?.['c'] ?? 0,
     );
-    const rows = this.db.all(`${this.summarySelect} ${w} ORDER BY m.date ${order}, m.id ${order} LIMIT ? OFFSET ?`, [
+    // Text keys read naturally A–Z, so "newest" (the default) means ascending for them.
+    const text = order === 'DESC' ? 'ASC' : 'DESC';
+    const by =
+      q.sort === 'from'
+        ? `COALESCE(NULLIF(TRIM(m.from_name), ''), m.from_addr, '') COLLATE NOCASE ${text}, m.date DESC`
+        : q.sort === 'subject'
+          ? `LTRIM(COALESCE(m.subject, '')) COLLATE NOCASE ${text}, m.date DESC`
+          : q.sort === 'size'
+            ? `m.size ${order}, m.date DESC`
+            : `m.date ${order}`;
+    const rows = this.db.all(`${this.summarySelect} ${w} ORDER BY ${by}, m.id ${order} LIMIT ? OFFSET ?`, [
       ...p,
       limit,
       offset,

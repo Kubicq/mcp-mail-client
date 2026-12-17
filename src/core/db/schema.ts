@@ -296,4 +296,8 @@ export const MIGRATIONS: string[] = [
   -- JSON Unsubscribe; '{}' = looked, none; null = not looked yet (filled in from the body later)
   ALTER TABLE messages ADD COLUMN unsubscribe_json TEXT;
   `,
+  /* v13: parcel tracking link of a shipping e-mail (DPD, PPL, Zásilkovna, …) */ `
+  -- JSON Tracking; '{}' = looked, none; null = not looked yet (filled in from the body later)
+  ALTER TABLE messages ADD COLUMN tracking_json TEXT;
+  `,
 ];

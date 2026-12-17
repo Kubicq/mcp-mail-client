@@ -116,6 +116,9 @@ vyber stejné místo.
 - **Kompaktní seznam:** tlačítko **☰** vedle filtrů zhustí seznam. V úzkém seznamu má zpráva dva řádky
   (odesílatel a čas, pod tím předmět), v širokém jeden (odesílatel, předmět, začátek textu, čas). Štítky jsou
   barevné tečky (název ukáže najetí myší). Dalším kliknutím se vrátíš k plnému zobrazení.
+- **Řazení:** rozbalovací nabídka vedle filtrů (výchozí **Nejnovější**) řadí seznam podle data (nejnovější /
+  nejstarší), odesílatele (A–Z / Z–A), předmětu (A–Z / Z–A) nebo velikosti (největší / nejmenší). Když není
+  zapnuté výchozí řazení, je nabídka zvýrazněná. Aplikace si volbu pamatuje.
 - **Barvy účtů:** máš-li víc účtů, každý má jemně odlišené pozadí a barevný proužek, v panelu, v seznamu
   i v liště otevřené zprávy, takže na první pohled poznáš, kam zpráva přišla.
 
@@ -131,6 +134,10 @@ vyber stejné místo.
 - **Newsletter:** když se z odběru dá odhlásit, je v řádku seznamu oranžové tlačítko **Odhlásit** (a v nabídce
   na pravém tlačítku **Odhlásit odběr…**). Po potvrzení se odběr buď zruší hned (odesílatel to umí jedním
   kliknutím), nebo se otevře jeho stránka v prohlížeči, kde odhlášení dokončíš, případně předvyplněný e-mail.
+- **Zásilka:** e-mail o odeslaném balíku (DPD, PPL, Zásilkovna, Česká pošta, GLS, DHL, UPS, FedEx, WE|DO) má
+  v řádku seznamu modré tlačítko **Sledovat** s ikonou auta a totéž je pod hlavičkou otevřené zprávy. Otevře
+  sledování zásilky v prohlížeči: odkaz ze zprávy, nebo sestavený z dopravce a čísla zásilky v textu.
+  Tlačítko se objeví, až je stažený text zprávy.
 - Pod hlavičkou zprávy jsou přepínače **HTML | Text | Zdroj**, „Vše od“ a přílohy. Ve široké čtečce jsou
   vedle sebe (formát vždy vlevo), v úzké pod sebou.
 - Ikona **nového okna** v liště zprávy (nebo dvojklik na zprávu v seznamu) otevře zprávu v **samostatném okně**; můžeš v něm
@@ -208,7 +215,8 @@ Když klikneš do vybraných zpráv, nabídka platí pro všechny vybrané.
 - **Ctrl+klik** přidá zprávu do výběru, **Shift+klik** vybere rozsah, **Shift+↓ / Shift+↑** přidává do výběru
   další zprávy z klávesnice (otevřená zpráva se nemění, procházené se neoznačí jako přečtené),
   **Ctrl+A** vybere všechny načtené zprávy.
-- Nad seznamem se objeví lišta s akcemi (přečteno, archivovat, koš); **Esc** výběr zruší.
+- Místo nadpisu složky se objeví lišta s akcemi (přečteno, archivovat, koš); seznam přitom neposkočí.
+  **Esc** výběr zruší.
 
 ### Mazání a koš
 

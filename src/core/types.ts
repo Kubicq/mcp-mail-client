@@ -113,6 +113,15 @@ export interface Unsubscribe {
   fromBody?: boolean;
 }
 
+/** Where to follow the parcel a shipping e-mail is about. */
+export interface Tracking {
+  /** Carrier ("DPD", "Zásilkovna", …); empty when only the shop's tracking link is known. */
+  carrier: string;
+  url: string;
+  /** Parcel number, when the link was built from it. */
+  number?: string;
+}
+
 export type ReceiptKind = 'read' | 'deleted' | 'delivered' | 'delayed' | 'failed';
 
 /** A read receipt (MDN) or delivery report (DSN) that came back for a sent message. */
@@ -144,6 +153,8 @@ export interface MessageSummary {
   receipts?: Receipt[];
   /** A newsletter or mailing list: how to unsubscribe from it; null = not known to be one. */
   unsubscribe: Unsubscribe | null;
+  /** A shipping e-mail: where to follow the parcel; null = none found (or the body is not downloaded yet). */
+  tracking: Tracking | null;
 }
 
 export interface AttachmentInfo {
@@ -187,8 +198,13 @@ export interface SearchQuery {
   threadId?: string;
   limit?: number;
   offset?: number;
+  /** Direction: by date newest/oldest first; for the other sort keys newest = descending (Z–A, largest). */
   order?: 'newest' | 'oldest';
+  /** What to sort by (default "date"). */
+  sort?: SortKey;
 }
+
+export type SortKey = 'date' | 'from' | 'subject' | 'size';
 
 export interface SearchResult {
   total: number;
