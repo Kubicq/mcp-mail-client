@@ -140,6 +140,13 @@ textarea {
   outline: none;
   width: 100%;
 }
+/* The open list of a select is drawn by the system: give its options the panel colors, or a
+   transparent select (e.g. the sort menu) shows light text on a white list in the dark theme. */
+select option,
+select optgroup {
+  background: var(--panel);
+  color: var(--text);
+}
 input:focus,
 select:focus,
 textarea:focus {
