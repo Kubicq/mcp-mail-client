@@ -202,16 +202,21 @@ export function createApi(
       nativeTheme.themeSource = mode;
     },
     /**
+     * How a newsletter can be unsubscribed from, as the sender's headers say (asks the server for older mail).
+     */
+    unsubscribeInfo: (id: number) => core.unsubscribeInfo(id),
+    setUnsubscribed: (id: number, what: 'done' | 'forget') => core.setUnsubscribed(id, what),
+    /**
      * Unsubscribe from a newsletter: done right away when the sender supports one click, else its
      * web page opens in the browser, or (only a mailto address) a message to write is returned.
      */
-    unsubscribe: async (id: number): Promise<{ kind: 'done' | 'opened'; url: string } | { kind: 'compose'; input: SendInput }> => {
+    unsubscribe: async (id: number): Promise<{ kind: 'done' | 'opened'; url: string; refused?: boolean } | { kind: 'compose'; input: SendInput }> => {
       const r = await core.unsubscribe(id);
       if ('done' in r) return { kind: 'done', url: r.url };
       if ('open' in r) {
         if (!/^https?:/i.test(r.open)) throw new Error('Neplatný odkaz na odhlášení');
         await shell.openExternal(r.open);
-        return { kind: 'opened', url: r.open };
+        return { kind: 'opened', url: r.open, refused: r.refused };
       }
       const url = new URL(r.mailto);
       const to = decodeURIComponent(url.pathname);

@@ -113,6 +113,20 @@ export interface Unsubscribe {
   fromBody?: boolean;
 }
 
+/** What became of unsubscribing from a sender's newsletter. */
+export interface UnsubscribeStatus {
+  /** When it was asked for (or marked as finished by the user). */
+  at: string;
+  /** 'oneClick' = one POST, 'page' = the sender's web page, 'mail' = a message to its address. */
+  method: 'oneClick' | 'page' | 'mail';
+  /** 'pending' = the user has to finish it; 'still' = done, yet newsletters keep coming after the grace period. */
+  state: 'done' | 'pending' | 'still';
+  /** What the server answered ("HTTP 200"); empty when it was not asked. */
+  detail: string;
+  /** With 'still': date of the newest newsletter that came anyway. */
+  lastAt?: string;
+}
+
 /** Where to follow the parcel a shipping e-mail is about. */
 export interface Tracking {
   /** Carrier ("DPD", "Zásilkovna", …); empty when only the shop's tracking link is known. */
@@ -153,6 +167,8 @@ export interface MessageSummary {
   receipts?: Receipt[];
   /** A newsletter or mailing list: how to unsubscribe from it; null = not known to be one. */
   unsubscribe: Unsubscribe | null;
+  /** Set when the user already unsubscribed from this sender. */
+  unsubscribed?: UnsubscribeStatus;
   /** A shipping e-mail: where to follow the parcel; null = none found (or the body is not downloaded yet). */
   tracking: Tracking | null;
 }

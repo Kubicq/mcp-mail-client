@@ -17,6 +17,7 @@ import type {
   SpecialUse,
   Tracking,
   Unsubscribe,
+  UnsubscribeStatus,
 } from './types.js';
 import { unsubscribeFromHtml } from './mime/parse.js';
 import { findTracking } from './tracking.js';
@@ -41,6 +42,9 @@ const trackingOf = (s: string | null): Tracking | null => {
   const t = json<Tracking | null>(s, null);
   return t && t.url ? t : null;
 };
+
+/** Senders may take a few days to act on an unsubscribe; newsletters that come later mean it did not work. */
+export const UNSUBSCRIBE_GRACE_DAYS = 5;
 
 /** Row shape written by the sync engine when a message header arrives. */
 export interface MessageInsert {
@@ -595,9 +599,85 @@ export class Store {
     return list;
   }
 
+  /** Remember that the user unsubscribed from a sender; replaces what was known about it. */
+  saveUnsubscribed(accountId: string, address: string, u: Pick<UnsubscribeStatus, 'method' | 'detail'> & { state: 'done' | 'pending'; target: string }): void {
+    this.db.run('INSERT OR REPLACE INTO unsubscribes (account_id, address, at, method, state, target, detail) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+      accountId,
+      address.toLowerCase(),
+      new Date().toISOString(),
+      u.method,
+      u.state,
+      u.target,
+      u.detail,
+    ]);
+  }
+
+  /** The user finished it on the sender's page. */
+  finishUnsubscribed(accountId: string, address: string): void {
+    this.db.run("UPDATE unsubscribes SET state = 'done', at = ? WHERE account_id = ? AND address = ?", [new Date().toISOString(), accountId, address.toLowerCase()]);
+  }
+
+  /** A message went to these addresses: an unsubscribe waiting to be sent to one of them is done. */
+  finishUnsubscribedByMail(accountId: string, to: string[]): void {
+    if (!to.length) return;
+    this.db.run(
+      `UPDATE unsubscribes SET state = 'done', at = ? WHERE account_id = ? AND method = 'mail' AND state = 'pending' AND target IN (${to.map(() => '?').join(',')})`,
+      [new Date().toISOString(), accountId, ...to.map((a) => a.toLowerCase())],
+    );
+  }
+
+  forgetUnsubscribed(accountId: string, address: string): void {
+    this.db.run('DELETE FROM unsubscribes WHERE account_id = ? AND address = ?', [accountId, address.toLowerCase()]);
+  }
+
+  /**
+   * Fill in what became of unsubscribing from the senders of these newsletters. Only messages with an
+   * unsubscribe link count as proof that it did not work: order confirmations and the like may go on.
+   */
+  withUnsubscribed<T extends MessageSummary>(list: T[]): T[] {
+    if (!list.some((m) => m.unsubscribe)) return list;
+    const known = new Map<string, UnsubscribeStatus>();
+    for (const r of this.db.all('SELECT * FROM unsubscribes')) {
+      known.set(`${r['account_id']}\n${r['address']}`, {
+        at: r['at'] as string,
+        method: r['method'] as UnsubscribeStatus['method'],
+        state: r['state'] as UnsubscribeStatus['state'],
+        detail: r['detail'] as string,
+      });
+    }
+    if (!known.size) return list;
+    const checked = new Set<string>();
+    for (const m of list) {
+      if (!m.unsubscribe || !m.from) continue;
+      const address = m.from.address.toLowerCase();
+      const key = `${m.accountId}\n${address}`;
+      const u = known.get(key);
+      if (!u) continue;
+      if (u.state === 'done' && !checked.has(key)) {
+        const since = new Date(Date.parse(u.at) + UNSUBSCRIBE_GRACE_DAYS * 86_400_000).toISOString();
+        const last = this.db.get<{ d: string | null }>(
+          "SELECT MAX(date) AS d FROM messages WHERE account_id = ? AND date > ? AND lower(from_addr) = ? AND unsubscribe_json LIKE '{\"%'",
+          [m.accountId, since, address],
+        )?.d;
+        if (last) {
+          u.state = 'still';
+          u.lastAt = last;
+        }
+      }
+      checked.add(key);
+      m.unsubscribed = u;
+    }
+    return list;
+  }
+
+  /** The unsubscribe header read later from the server (for mail downloaded before it was looked at). */
+  setUnsubscribe(id: number, u: Unsubscribe): void {
+    this.db.run('UPDATE messages SET unsubscribe_json = ? WHERE id = ?', [JSON.stringify(u), id]);
+  }
+
   getSummary(id: number): MessageSummary | undefined {
     const r = this.db.get(`${this.summarySelect} WHERE m.id = ?`, [id]);
-    return r ? this.withReceipts([this.rowToSummary(r)])[0] : undefined;
+    return r ? this.withUnsubscribed(this.withReceipts([this.rowToSummary(r)]))[0] : undefined;
   }
 
   /** Internal location info used by the sync engine to act on the server. */
@@ -750,7 +830,7 @@ export class Store {
       limit,
       offset,
     ]);
-    return { total, messages: this.withReceipts(rows.map((r) => this.rowToSummary(r))) };
+    return { total, messages: this.withUnsubscribed(this.withReceipts(rows.map((r) => this.rowToSummary(r)))) };
   }
 
   /** Every tag in use, with how many messages carry it and how many of those are unread. */

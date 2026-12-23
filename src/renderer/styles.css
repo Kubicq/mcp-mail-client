@@ -2559,6 +2559,30 @@ button.thread-row:hover {
   border-color: var(--danger);
   background: var(--danger);
 }
+/* already unsubscribed: done is quiet, still sending stands out */
+.row-unsub.is-done {
+  color: var(--ok);
+  background: transparent;
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+}
+.row-unsub.is-pending {
+  background: transparent;
+  border-style: dashed;
+}
+.row-unsub.is-still {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+.row-unsub.is-done:hover:not(:disabled) {
+  color: #fff;
+  border-color: var(--ok);
+  background: var(--ok);
+}
+.row-unsub.is-still:hover:not(:disabled) {
+  color: #fff;
+  background: var(--danger);
+}
 .row-top .row-from {
   min-width: 0;
 }

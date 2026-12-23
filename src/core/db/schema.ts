@@ -300,4 +300,16 @@ export const MIGRATIONS: string[] = [
   -- JSON Tracking; '{}' = looked, none; null = not looked yet (filled in from the body later)
   ALTER TABLE messages ADD COLUMN tracking_json TEXT;
   `,
+  /* v14: newsletters unsubscribed from, to tell whether it worked */ `
+  CREATE TABLE unsubscribes (
+    account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    address       TEXT NOT NULL,   -- the newsletter's sender, lower case
+    at            TEXT NOT NULL,   -- when it was asked for (or marked as finished)
+    method        TEXT NOT NULL,   -- 'oneClick' | 'page' | 'mail'
+    state         TEXT NOT NULL,   -- 'done' = sent or confirmed by the user | 'pending' = the user has to finish it
+    target        TEXT NOT NULL,   -- the web address or mail address used
+    detail        TEXT NOT NULL DEFAULT '',  -- what the server answered, e.g. 'HTTP 200'
+    PRIMARY KEY (account_id, address)
+  );
+  `,
 ];

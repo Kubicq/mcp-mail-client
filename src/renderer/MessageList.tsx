@@ -5,6 +5,7 @@ import { TRASH_RETENTION, accountTint, accountHues } from './util.js';
 import { setLayout, useLayout } from './layout.js';
 import { PaperclipIcon, TruckIcon, UnsubscribeIcon } from './icons.js';
 import type { AccountView, FolderView, MessageSummary } from './api.js';
+import type { UnsubscribeStatus } from '../core/types.js';
 import type { Mailbox } from './Sidebar.js';
 import { FOLDER_LABEL, fmtDate, hue, initials, who } from './util.js';
 import { Tag, tagStyle, visibleTags } from './Tag.js';
@@ -131,8 +132,36 @@ function TrashBar({ account, count, guard, onChanged }: { account?: AccountView;
   );
 }
 
-/** "Odhlásit" on a newsletter's row; a click on it does not open the message. */
-function UnsubButton({ m, onUnsubscribe }: { m: MessageSummary; onUnsubscribe: (m: MessageSummary) => void }) {
+/** What the row says about a newsletter already unsubscribed from. */
+export function unsubscribedText(u: UnsubscribeStatus): { label: string; title: string } {
+  const at = fmtDate(u.at, true);
+  if (u.state === 'pending')
+    return {
+      label: 'Nedokončeno',
+      title: u.method === 'mail' ? `Odhlášení ze dne ${at} čeká na odeslání e-mailu` : `Odhlášení ze dne ${at} čeká na dokončení na stránce odesílatele`,
+    };
+  if (u.state === 'still') return { label: 'Stále posílá', title: `Odhlášeno ${at}, ale další newsletter přišel ${fmtDate(u.lastAt ?? u.at, true)}` };
+  return { label: 'Odhlášeno', title: `Odhlášeno ${at}` };
+}
+
+/**
+ * "Odhlásit" on a newsletter's row, or what became of it once the user did; a click on it does not
+ * open the message.
+ */
+function UnsubButton({ m, onUnsubscribe, onStatus }: { m: MessageSummary; onUnsubscribe: (m: MessageSummary) => void; onStatus: (e: React.MouseEvent, m: MessageSummary) => void }) {
+  if (m.unsubscribed) {
+    const t = unsubscribedText(m.unsubscribed);
+    return (
+      <button
+        className={`row-unsub is-${m.unsubscribed.state}`}
+        onClick={(e) => (e.stopPropagation(), onStatus(e, m))}
+        onDoubleClick={(e) => e.stopPropagation()}
+        title={`${t.title}. Kliknutím zobrazíte možnosti.`}
+      >
+        {t.label}
+      </button>
+    );
+  }
   return (
     <button
       className="row-unsub"
@@ -177,6 +206,7 @@ export function MessageList(p: {
   onTag: (tag: string) => void;
   onContextMenu: (e: React.MouseEvent, m: MessageSummary) => void;
   onUnsubscribe: (m: MessageSummary) => void;
+  onUnsubscribeStatus: (e: React.MouseEvent, m: MessageSummary) => void;
   guard: <T>(p: Promise<T>, okText?: string) => Promise<T | undefined>;
   onAccountsChanged: () => void;
   onCloseTag: () => void;
@@ -353,7 +383,7 @@ export function MessageList(p: {
                   </span>
                   <span className="row-date">
                     <TrackButton m={m} />
-                    {m.unsubscribe && <UnsubButton m={m} onUnsubscribe={p.onUnsubscribe} />}
+                    {m.unsubscribe && <UnsubButton m={m} onUnsubscribe={p.onUnsubscribe} onStatus={p.onUnsubscribeStatus} />}
                     {fmtDate(m.date)}
                   </span>
                 </div>
@@ -362,7 +392,7 @@ export function MessageList(p: {
                   <div className="row-top">
                     <span className="row-from">{shown}</span>
                     <TrackButton m={m} />
-                    {m.unsubscribe && <UnsubButton m={m} onUnsubscribe={p.onUnsubscribe} />}
+                    {m.unsubscribe && <UnsubButton m={m} onUnsubscribe={p.onUnsubscribe} onStatus={p.onUnsubscribeStatus} />}
                     <span className="row-date">{fmtDate(m.date)}</span>
                   </div>
                   <div className="row-subject">

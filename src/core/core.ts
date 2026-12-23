@@ -35,6 +35,8 @@ import type {
   SendInput,
   SendResult,
   SyncReport,
+  Unsubscribe,
+  UnsubscribeStatus,
 } from './types.js';
 
 export const DEFAULT_SETTINGS: AccountSettings = {
@@ -105,6 +107,16 @@ export async function writeUnique(dir: string, name: string, content: Buffer): P
   }
   throw new Error(`Too many files named ${clean}`);
 }
+
+/** The (first) address of a mailto: link, lower case. */
+const mailtoAddress = (mailto: string) => {
+  const raw = mailto.replace(/^mailto:/i, '').split(/[?,]/)[0]!;
+  try {
+    return decodeURIComponent(raw).toLowerCase();
+  } catch {
+    return raw.toLowerCase();
+  }
+};
 
 export function defaultDataDir(): string {
   if (process.env['EMAILAPP_DATA_DIR']) return process.env['EMAILAPP_DATA_DIR'];
@@ -423,32 +435,104 @@ export class EmailCore extends EventEmitter<CoreEvents> {
   private unsubTimer: NodeJS.Timeout | null = null;
 
   /**
-   * Unsubscribe from the newsletter a message came from. With one-click support (RFC 8058) it is done
-   * here by one POST; otherwise the caller opens the returned web page or writes to the mailto address.
+   * How to unsubscribe from the newsletter a message came from. Mail downloaded before the header was
+   * looked at has only the link from its text: ask the server, the sender may support one click.
    */
-  async unsubscribe(id: number): Promise<{ done: true; url: string } | { open: string } | { mailto: string; accountId: string }> {
+  async unsubscribeInfo(id: number): Promise<Unsubscribe | null> {
+    const m = this.store.getSummary(id);
+    if (!m) throw new Error(`Message ${id} not found`);
+    if (!m.unsubscribe?.fromBody) return m.unsubscribe;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const timeout = new Promise<null>((r) => (timer = setTimeout(() => r(null), 6_000)));
+      const u = await Promise.race([this.session(m.accountId).fetchUnsubscribe(id), timeout]);
+      // A header with only a mail address is no better than the page found in the text.
+      if (!u?.url) return m.unsubscribe;
+      this.store.setUnsubscribe(id, u);
+      return u;
+    } catch (e) {
+      this.log('reading the unsubscribe header failed', (e as Error).message);
+      return m.unsubscribe;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * One-click unsubscribe (RFC 8058): a POST that must be answered directly. A redirect to a page is not
+   * taken as success (the page may only ask "really?"); 307/308 repeat the POST elsewhere, so they are followed.
+   */
+  private async oneClick(address: string): Promise<{ ok: boolean; detail: string }> {
+    let url = address;
+    try {
+      for (let hop = 0; hop < 4; hop++) {
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: 'List-Unsubscribe=One-Click',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(20_000),
+        });
+        void r.body?.cancel().catch(() => undefined);
+        const next = r.headers.get('location');
+        if ((r.status === 307 || r.status === 308) && next) {
+          const to = new URL(next, url);
+          if (to.protocol !== new URL(url).protocol) return { ok: false, detail: `HTTP ${r.status}` };
+          url = to.href;
+          continue;
+        }
+        return { ok: r.ok, detail: `HTTP ${r.status}` };
+      }
+      return { ok: false, detail: 'příliš mnoho přesměrování' };
+    } catch (e) {
+      return { ok: false, detail: (e as Error).name === 'TimeoutError' ? 'server neodpověděl' : 'spojení selhalo' };
+    }
+  }
+
+  /**
+   * Unsubscribe from the newsletter a message came from. With one-click support it is done here by one
+   * POST; otherwise the caller opens the returned web page or writes to the mailto address. Either way
+   * it is remembered, so the list can show whether it worked.
+   */
+  async unsubscribe(id: number): Promise<{ done: true; url: string } | { open: string; refused?: boolean } | { mailto: string; accountId: string }> {
     const m = this.store.getSummary(id);
     if (!m) throw new Error(`Message ${id} not found`);
     const u = m.unsubscribe;
     if (!u) throw new Error('U této zprávy není odkaz na odhlášení odběru');
+    const save = (method: UnsubscribeStatus['method'], state: 'done' | 'pending', target: string, detail = '') => {
+      if (!m.from) return;
+      this.store.saveUnsubscribed(m.accountId, m.from.address, { method, state, target, detail });
+      this.unsubscribedChanged(m);
+    };
     if (u.oneClick && u.url) {
-      try {
-        const r = await fetch(u.url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: 'List-Unsubscribe=One-Click',
-          redirect: 'follow',
-          signal: AbortSignal.timeout(20_000),
-        });
-        if (r.ok) return { done: true, url: u.url };
-        this.log('one-click unsubscribe refused', `${r.status} ${u.url}`);
-      } catch (e) {
-        this.log('one-click unsubscribe failed', (e as Error).message);
+      const r = await this.oneClick(u.url);
+      if (r.ok) {
+        save('oneClick', 'done', u.url, r.detail);
+        return { done: true, url: u.url };
       }
+      this.log('one-click unsubscribe not confirmed', r.detail);
+      save('page', 'pending', u.url, r.detail);
+      return { open: u.url, refused: true };
+    }
+    if (u.url) {
+      save('page', 'pending', u.url);
       return { open: u.url };
     }
-    if (u.url) return { open: u.url };
+    save('mail', 'pending', mailtoAddress(u.mailto!));
     return { mailto: u.mailto!, accountId: m.accountId };
+  }
+
+  /** The user says the unsubscribe is finished, or wants its record forgotten. */
+  setUnsubscribed(id: number, what: 'done' | 'forget'): void {
+    const m = this.store.getSummary(id);
+    if (!m?.from) throw new Error(`Message ${id} not found`);
+    if (what === 'done') this.store.finishUnsubscribed(m.accountId, m.from.address);
+    else this.store.forgetUnsubscribed(m.accountId, m.from.address);
+    this.unsubscribedChanged(m);
+  }
+
+  private unsubscribedChanged(m: MessageSummary): void {
+    this.emit('change', this.store.recordChange('message.updated', m.accountId, m.id, { unsubscribed: true }));
   }
 
   private trashTimer: NodeJS.Timeout | null = null;
@@ -713,6 +797,7 @@ export class EmailCore extends EventEmitter<CoreEvents> {
         }
       }
     }
+    this.store.finishUnsubscribedByMail(account.id, built.envelope.to);
     if (original) await this.setFlags([original.id], { answered: true }).catch(() => undefined);
     this.emit(
       'change',

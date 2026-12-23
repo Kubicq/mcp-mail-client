@@ -1,6 +1,8 @@
 /** Read receipts (MDN) and delivery reports (DSN): recognised, kept off the lists, shown on the sent message. */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { parseListUnsubscribe, parseReceipt, unsubscribeFromHtml } from '../core/mime/parse.js';
 import { mailFixture, msg } from './fixtures.js';
 
@@ -174,4 +176,114 @@ Content-Type: text/html; charset=utf-8
   // the body may come in a later pass; the link in it is found once it is there
   await core.getMessage(find('Newsletter bez hlavicky').id);
   assert.deepEqual(core.store.getSummary(find('Newsletter bez hlavicky').id)!.unsubscribe, { url: 'https://other.example/odhlasit?u=2', fromBody: true });
+});
+
+const newsletter = (id: string, from: string, date: Date, head = '') => `From: ${from}
+To: testuser@example.com
+Subject: ${id}
+Message-ID: <${id}@nl.example>
+Date: ${date.toUTCString()}
+${head}MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<p>Sleva</p><a href="https://nl.example/odhlasit">Odhlásit odběr</a>
+`;
+
+test('one-click unsubscribe is a success only when the server accepts the POST itself', async () => {
+  const { core, account, inject } = fx;
+  const hits: string[] = [];
+  const web = createServer((q, r) => {
+    let body = '';
+    q.on('data', (c: Buffer) => (body += c.toString()));
+    q.on('end', () => {
+      hits.push(`${q.method} ${q.url} ${body}`);
+      if (q.url === '/page') r.writeHead(302, { location: '/really' }).end();
+      else if (q.url === '/moved') r.writeHead(308, { location: '/ok' }).end();
+      else if (q.url === '/gone') r.writeHead(404).end();
+      else r.end('ok');
+    });
+  });
+  await new Promise<void>((r) => web.listen(0, '127.0.0.1', r));
+  try {
+    const base = `http://127.0.0.1:${(web.address() as AddressInfo).port}`;
+    await inject(newsletter('oneclick', 'Klik <klik@nl.example>', new Date()));
+    await core.sync();
+    const id = core.store.search({ accountId: account.id, subject: 'oneclick' }).messages[0]!.id;
+    const run = async (path: string) => {
+      hits.length = 0;
+      core.store.setUnsubscribe(id, { url: base + path, oneClick: true });
+      const r = await core.unsubscribe(id);
+      return { r, u: core.store.getSummary(id)!.unsubscribed! };
+    };
+
+    const page = await run('/page');
+    assert.deepEqual(page.r, { open: `${base}/page`, refused: true }, 'a redirect to a page is not a success');
+    assert.equal(page.u.state, 'pending');
+    assert.equal(page.u.detail, 'HTTP 302');
+    assert.deepEqual(hits, ['POST /page List-Unsubscribe=One-Click'], 'the page is left to the user');
+
+    assert.equal((await run('/gone')).u.state, 'pending');
+
+    const moved = await run('/moved');
+    assert.ok('done' in moved.r);
+    assert.deepEqual(hits, ['POST /moved List-Unsubscribe=One-Click', 'POST /ok List-Unsubscribe=One-Click']);
+
+    const ok = await run('/ok');
+    assert.ok('done' in ok.r);
+    assert.equal(ok.u.state, 'done');
+    assert.equal(ok.u.method, 'oneClick');
+
+    core.setUnsubscribed(id, 'forget');
+    assert.equal(core.store.getSummary(id)!.unsubscribed, undefined);
+  } finally {
+    await new Promise<void>((r) => web.close(() => r()));
+  }
+});
+
+test('newsletters that keep coming after the grace period show that unsubscribing did not work', async () => {
+  const { core, account, inject } = fx;
+  const day = 86_400_000;
+  const now = Date.now();
+  const from = 'Vytrvaly <vytrvaly@nl.example>';
+  const get = (subject: string) => core.store.search({ accountId: account.id, subject }).messages[0]!;
+  await inject(newsletter('vytrvaly-1', from, new Date(now - day)));
+  await core.sync();
+  await core.getMessage(get('vytrvaly-1').id);
+
+  const r = await core.unsubscribe(get('vytrvaly-1').id);
+  assert.ok('open' in r);
+  assert.equal(get('vytrvaly-1').unsubscribed?.state, 'pending');
+  core.setUnsubscribed(get('vytrvaly-1').id, 'done');
+
+  await inject(newsletter('vytrvaly-2', from, new Date(now + 2 * day)));
+  await inject(msg({ id: 'order@nl.example', from, subject: 'vytrvaly-objednavka', body: 'Potvrzení objednávky', date: new Date(now + 8 * day).toUTCString() }));
+  await core.sync();
+  await core.getMessage(get('vytrvaly-2').id);
+  await core.getMessage(get('vytrvaly-objednavka').id);
+  assert.equal(get('vytrvaly-1').unsubscribed?.state, 'done', 'neither mail within the grace period nor an order counts');
+  assert.equal(get('vytrvaly-objednavka').unsubscribed, undefined);
+
+  await inject(newsletter('vytrvaly-3', from, new Date(now + 9 * day)));
+  await core.sync();
+  await core.getMessage(get('vytrvaly-3').id);
+  assert.equal(get('vytrvaly-1').unsubscribed?.state, 'still');
+  assert.ok(get('vytrvaly-3').unsubscribed?.lastAt);
+});
+
+test('older mail learns of one click from its headers; an unsubscribe by mail is done once sent', async () => {
+  const { core, account, inject } = fx;
+  const get = (subject: string) => core.store.search({ accountId: account.id, subject }).messages[0]!;
+  await inject(newsletter('stara', 'Stara <stara@nl.example>', new Date(), 'List-Unsubscribe: <https://nl.example/one>\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\n'));
+  await inject(newsletter('mailem', 'Mailem <mailem@nl.example>', new Date(), 'List-Unsubscribe: <mailto:Leave@nl.example?subject=unsub>\n'));
+  await core.sync();
+
+  // as if downloaded before the header was looked at
+  core.store.setUnsubscribe(get('stara').id, { url: 'https://nl.example/odhlasit', fromBody: true });
+  assert.deepEqual(await core.unsubscribeInfo(get('stara').id), { url: 'https://nl.example/one', oneClick: true });
+  assert.equal(get('stara').unsubscribe?.oneClick, true);
+
+  assert.ok('mailto' in (await core.unsubscribe(get('mailem').id)));
+  assert.equal(get('mailem').unsubscribed?.state, 'pending');
+  await core.send({ accountId: account.id, to: ['leave@nl.example'], subject: 'unsub', text: '' });
+  assert.equal(get('mailem').unsubscribed?.state, 'done');
 });

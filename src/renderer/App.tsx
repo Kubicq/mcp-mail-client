@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, onChange, onHoverUrl, onOpenMessage, onOpenView, type AccountView, type FolderView, type MessageSummary, type SendInput } from './api.js';
 import { comboOf, keymap, useShortcuts } from './shortcuts.js';
 import { Sidebar, type Mailbox, type TagInfo } from './Sidebar.js';
-import { MessageList, type Filters } from './MessageList.js';
+import { MessageList, unsubscribedText, type Filters } from './MessageList.js';
 import { Reader } from './Reader.js';
 import { Compose } from './Compose.js';
 import { Settings, openChapter } from './Settings.js';
@@ -230,7 +230,8 @@ export function App() {
    */
   const unsubscribe = useCallback(
     async (m: Pick<MessageSummary, 'id' | 'from' | 'unsubscribe'>) => {
-      const u = m.unsubscribe;
+      if (!m.unsubscribe) return;
+      const u = await guard(api.unsubscribeInfo(m.id));
       if (!u) return;
       const sender = m.from ? m.from.name || m.from.address : 'tohoto odesílatele';
       let host = '';
@@ -248,8 +249,9 @@ export function App() {
       if (!confirm(`Odhlásit odběr od ${sender}?\n\n${how}`)) return;
       const r = await guard(api.unsubscribe(m.id));
       if (!r) return;
-      if (r.kind === 'done') notify(`Odběr od ${sender} odhlášen`);
-      else if (r.kind === 'opened') notify('Stránka pro odhlášení je otevřená v prohlížeči');
+      if (r.kind === 'done') notify(`Odhlášení od ${sender} odesláno, server ho přijal`);
+      else if (r.kind === 'opened')
+        notify(r.refused ? 'Odhlášení jedním kliknutím server nepotvrdil, dokončete ho na otevřené stránce' : 'Stránka pro odhlášení je otevřená v prohlížeči, dokončete ho tam');
       else if (r.kind === 'compose') setCompose(r.input);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -258,6 +260,7 @@ export function App() {
 
   // ---------------------------------------------------- right-click menu
   const [ctx, setCtx] = useState<{ x: number; y: number; id: number } | null>(null);
+  const [unsubCtx, setUnsubCtx] = useState<{ x: number; y: number; m: MessageSummary } | null>(null);
   const [quickRule, setQuickRule] = useState<QuickRuleRequest | null>(null);
   const [newFolderFor, setNewFolderFor] = useState<string | null>(null);
   const [tagEdit, setTagEdit] = useState<{ ids: number[]; keywords: string[][] } | null>(null);
@@ -273,6 +276,20 @@ export function App() {
         ? { label: 'Přejmenovat… (systémovou složku nejde)', disabled: true, onSelect: () => undefined }
         : { label: 'Přejmenovat…', onSelect: () => setRenaming({ accountId: c.accountId, folder: f }) },
     ];
+  };
+  /** A newsletter already unsubscribed from: what happened and what can be done about it. */
+  const unsubscribedItems = (m: MessageSummary): MenuItem[] => {
+    const u = m.unsubscribed;
+    if (!u) return [];
+    const items: MenuItem[] = [
+      { kind: 'header', label: unsubscribedText(u).title },
+      { label: u.state === 'pending' ? 'Dokončit odhlášení…' : 'Zkusit odhlásit znovu…', onSelect: () => void unsubscribe(m) },
+    ];
+    if (u.state === 'pending') items.push({ label: 'Označit jako odhlášené', onSelect: () => void guard(api.setUnsubscribed(m.id, 'done')) });
+    const from = m.from;
+    if (from) items.push({ label: 'Automaticky mazat od odesílatele…', danger: true, onSelect: () => setQuickRule({ from, accountId: m.accountId, scope: 'address', action: 'trash', mode: 'rule' }) });
+    items.push({ kind: 'separator' }, { label: 'Zapomenout odhlášení', onSelect: () => void guard(api.setUnsubscribed(m.id, 'forget')) });
+    return items;
   };
   const closeCtx = useCallback(() => setCtx(null), []);
 
@@ -348,7 +365,12 @@ export function App() {
     if (use !== 'archive') items.push({ label: 'Archivovat', hint: 'E', onSelect: () => void actions.move('archive', 'Archivováno') });
     if (use !== 'junk') items.push({ label: 'Označit jako spam', hint: '!', onSelect: () => void actions.move('junk', 'Označeno jako spam') });
     items.push({ label: use === 'trash' ? `Smazat trvale${n > 1 ? ` (${n})` : ''}` : `Smazat${n > 1 ? ` (${n})` : ''}`, hint: 'Del', danger: true, onSelect: () => void actions.trash() });
-    if (!multi && m.unsubscribe) items.push({ label: 'Odhlásit odběr…', onSelect: () => void unsubscribe(m) });
+    if (!multi && m.unsubscribe)
+      items.push(
+        m.unsubscribed
+          ? { kind: 'submenu', label: `Odběr: ${unsubscribedText(m.unsubscribed).label.toLowerCase()}`, items: unsubscribedItems(m) }
+          : { label: 'Odhlásit odběr…', onSelect: () => void unsubscribe(m) },
+      );
     if (!multi && m.from && !own) {
       const from = m.from;
       const open = (scope: 'address' | 'domain', action: QuickRuleRequest['action'], mode: 'once' | 'rule') => () => setQuickRule({ from, accountId: m.accountId, scope, action, mode });
@@ -565,6 +587,7 @@ export function App() {
             onClearFilters={clearFilters}
             onContextMenu={openContextMenu}
             onUnsubscribe={unsubscribe}
+            onUnsubscribeStatus={(e, m) => setUnsubCtx({ x: e.clientX, y: e.clientY, m })}
             guard={guard}
             onAccountsChanged={loadAccounts}
           />
@@ -604,6 +627,7 @@ export function App() {
         />
       )}
       {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={menuItems(ctx.id)} onClose={closeCtx} />}
+      {unsubCtx && <ContextMenu x={unsubCtx.x} y={unsubCtx.y} items={unsubscribedItems(unsubCtx.m)} onClose={() => setUnsubCtx(null)} />}
       {folderCtx && <ContextMenu x={folderCtx.x} y={folderCtx.y} items={folderMenu(folderCtx)} onClose={() => setFolderCtx(null)} />}
       {renaming && (
         <RenameFolderDialog

@@ -1,6 +1,6 @@
 import { ImapFlow, type FetchMessageObject, type MailboxObject } from 'imapflow';
 import type { Store, MessageInsert } from '../store.js';
-import type { Account, Change, Folder, MessageFlags, SpecialUse, SyncReport } from '../types.js';
+import type { Account, Change, Folder, MessageFlags, SpecialUse, SyncReport, Unsubscribe } from '../types.js';
 import {
   attachmentsFromStructure,
   detectSpecialUse,
@@ -458,6 +458,23 @@ export class AccountSession {
         const m = await c.fetchOne(String(loc.uid), { uid: true, source: true }, { uid: true });
         if (!m || !m.source) throw new Error('Message no longer exists on the server');
         this.store.setBody(messageId, await parseSource(m.source));
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
+  /** How to unsubscribe according to the message's headers on the server; null = they do not say. */
+  async fetchUnsubscribe(messageId: number): Promise<Unsubscribe | null> {
+    const loc = this.store.getLocation(messageId);
+    if (!loc) throw new Error(`Message ${messageId} not found`);
+    return this.run(async (c) => {
+      const lock = await c.getMailboxLock(loc.folderPath, { readOnly: true });
+      try {
+        const m = await c.fetchOne(String(loc.uid), { uid: true, headers: ['list-unsubscribe', 'list-unsubscribe-post'] }, { uid: true });
+        if (!m) return null;
+        const hdr = parseHeaderBlock(m.headers);
+        return parseListUnsubscribe(hdr['list-unsubscribe'], hdr['list-unsubscribe-post']);
       } finally {
         lock.release();
       }

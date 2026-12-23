@@ -134,6 +134,11 @@ vyber stejné místo.
 - **Newsletter:** když se z odběru dá odhlásit, je v řádku seznamu oranžové tlačítko **Odhlásit** (a v nabídce
   na pravém tlačítku **Odhlásit odběr…**). Po potvrzení se odběr buď zruší hned (odesílatel to umí jedním
   kliknutím), nebo se otevře jeho stránka v prohlížeči, kde odhlášení dokončíš, případně předvyplněný e-mail.
+  Tlačítko pak u všech newsletterů toho odesílatele ukazuje, jak to dopadlo: **Odhlášeno** (server odhlášení
+  přijal, nebo jsi e-mail odeslal), **Nedokončeno** (zbývá ho dokončit na stránce nebo odeslat e-mail; hotové ho
+  označíš přes **Označit jako odhlášené**) a **Stále posílá** (další newsletter přišel i po 5 dnech od odhlášení).
+  Kliknutím na stav zkusíš odhlášení znovu, založíš pravidlo na automatické mazání, nebo záznam zapomeneš.
+  Zprávy bez odhlašovacího odkazu, třeba potvrzení objednávek, se nepočítají.
 - **Zásilka:** e-mail o odeslaném balíku (DPD, PPL, Zásilkovna, Česká pošta, GLS, DHL, UPS, FedEx, WE|DO) má
   v řádku seznamu modré tlačítko **Sledovat** s ikonou auta a totéž je pod hlavičkou otevřené zprávy. Otevře
   sledování zásilky v prohlížeči: odkaz ze zprávy, nebo sestavený z dopravce a čísla zásilky v textu.
