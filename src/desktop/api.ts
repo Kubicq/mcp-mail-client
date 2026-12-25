@@ -1,5 +1,6 @@
 import { BrowserWindow, dialog, nativeTheme, shell } from 'electron';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { Agent, decide, decideApproval, decideProposal } from '../core/agent.js';
 import type { Guideline, GuidelineInput, ProposalStatus, Rule, RuleInput } from '../core/playbook.js';
@@ -312,14 +313,16 @@ export function createApi(
       return { ...r, status: ctx.sync.getStatus() };
     },
     /** Likely places for the shared folder on this computer (NAS drive Z:, Google Drive G:). */
-    syncFolderCandidates: () =>
-      [
-        ['Z:\\', 'Z: (NAS)'],
-        ['G:\\Můj disk', 'Google Disk (G:)'],
-        ['G:\\My Drive', 'Google Drive (G:)'],
-      ]
-        .filter(([p]) => existsSync(p!))
-        .map(([path, label]) => ({ path: path!, label: label! })),
+    syncFolderCandidates: async () => {
+      const places = [
+        { path: 'Z:\\', label: 'Z: (NAS)' },
+        { path: 'G:\\Můj disk', label: 'Google Disk (G:)' },
+        { path: 'G:\\My Drive', label: 'Google Drive (G:)' },
+      ];
+      // Asynchronous: an unreachable network drive answers after many seconds.
+      const there = await Promise.all(places.map((p) => stat(p.path).then(() => true, () => false)));
+      return places.filter((_, i) => there[i]);
+    },
     /** A folder on disk for a rule that saves attachments (e.g. P:\Faktury). */
     pickRuleFolder: async () => {
       const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()!, { properties: ['openDirectory', 'createDirectory'], title: 'Složka pro ukládání příloh' });

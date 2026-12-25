@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import * as nodeFs from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { sharedPrefs, type EmailCore, type SharedAccountPrefs } from './core.js';
@@ -62,6 +62,16 @@ export interface OfferedAccount {
 }
 
 const PASSWORD = 'sync-password';
+
+/** After a failed run, the folder is checked again only this often (doubling up to the maximum). */
+const RETRY_MIN_MS = 60_000;
+const RETRY_MAX_MS = 5 * 60_000;
+
+/**
+ * File access to the shared folder. Always asynchronous: on an unreachable network drive a single
+ * call can take 20 s, and a synchronous one would freeze the whole app for that long.
+ */
+export type SyncFs = Pick<typeof nodeFs, 'mkdir' | 'readdir' | 'readFile' | 'rename' | 'stat' | 'writeFile'>;
 
 interface SharedGuideline {
   uid: string;
@@ -170,6 +180,11 @@ export class SyncService {
   private debounce: NodeJS.Timeout | null = null;
   private running: Promise<SyncResult> | null = null;
   private again = false;
+  private polling = false;
+  /** Failed runs in a row, and when polling may try the folder again. */
+  private failures = 0;
+  private retryAt = 0;
+  private fs: SyncFs;
   private seen = '';
   private lastWritten = '';
   private status: Omit<SyncStatus, 'settings' | 'vault'> = { lastSyncAt: null, lastError: null, lastChanges: [], devices: [] };
@@ -188,8 +203,17 @@ export class SyncService {
 
   constructor(
     private core: EmailCore,
-    private opts: { pollMs?: number; log?: (msg: string) => void } = {},
-  ) {}
+    private opts: { pollMs?: number; log?: (msg: string) => void; fs?: SyncFs } = {},
+  ) {
+    this.fs = opts.fs ?? nodeFs;
+  }
+
+  private exists(path: string): Promise<boolean> {
+    return this.fs.stat(path).then(
+      () => true,
+      () => false,
+    );
+  }
 
   // ------------------------------------------------------------ settings
 
@@ -216,10 +240,11 @@ export class SyncService {
   async configure(patch: { folder?: string | null; deviceName?: string }): Promise<SyncStatus> {
     const cur = this.settings();
     const folder = patch.folder === undefined ? cur.folder : patch.folder ? patch.folder.trim() : null;
-    if (folder && !existsSync(folder)) throw new Error(`Složka ${folder} neexistuje nebo není dostupná`);
+    if (folder && !(await this.exists(folder))) throw new Error(`Složka ${folder} neexistuje nebo není dostupná`);
     this.save({ ...cur, folder, deviceName: patch.deviceName?.trim() || cur.deviceName });
     this.seen = '';
     this.lastWritten = '';
+    this.failures = this.retryAt = 0;
     this.status = { lastSyncAt: null, lastError: null, lastChanges: [], devices: [] };
     if (folder) {
       this.start();
@@ -319,14 +344,30 @@ export class SyncService {
   }
 
   /** Cheap check: did any file of another computer change since the last run? */
-  private poll() {
-    const dir = this.dir();
-    if (!dir) return;
+  private async poll(): Promise<void> {
+    // One check at a time: calls to an unreachable drive must not pile up.
+    if (this.polling || this.running || Date.now() < this.retryAt) return;
+    this.polling = true;
     try {
-      if (this.fingerprint(dir) !== this.seen) void this.syncNow().catch(() => undefined);
-    } catch (e) {
-      this.status.lastError = (e as Error).message;
+      const dir = this.dir();
+      if (!dir) return;
+      // After a failure run in full: local changes may still wait to be written.
+      const changed =
+        this.failures > 0 ||
+        (await this.fingerprint(dir).catch((e: Error) => {
+          this.failed(e);
+          return this.seen;
+        })) !== this.seen;
+      if (changed) await this.syncNow().catch(() => undefined); // recorded by run()
+    } finally {
+      this.polling = false;
     }
+  }
+
+  /** The folder could not be reached: say so and leave it alone for a while. */
+  private failed(e: Error): void {
+    this.status.lastError = e.message;
+    this.retryAt = Date.now() + Math.min(RETRY_MIN_MS * 2 ** this.failures++, RETRY_MAX_MS);
   }
 
   private dir(): string | null {
@@ -334,17 +375,18 @@ export class SyncService {
     return f ? join(f, SYNC_DIR) : null;
   }
 
-  private fingerprint(dir: string): string {
-    if (!existsSync(dir)) return '';
+  private async fingerprint(dir: string): Promise<string> {
     const own = `${this.settings().deviceId}.json`;
-    return readdirSync(dir)
-      .filter((f) => f.endsWith('.json') && f !== own)
-      .sort()
-      .map((f) => {
-        const st = statSync(join(dir, f));
-        return `${f}:${st.mtimeMs}:${st.size}`;
-      })
-      .join('|');
+    const files = await this.fs.readdir(dir).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') return [] as string[];
+      throw e;
+    });
+    const out: string[] = [];
+    for (const f of files.filter((x) => x.endsWith('.json') && x !== own).sort()) {
+      const st = await this.fs.stat(join(dir, f));
+      out.push(`${f}:${st.mtimeMs}:${st.size}`);
+    }
+    return out.join('|');
   }
 
   /** Merge the other computers' files into this one, then write this computer's file. */
@@ -354,11 +396,15 @@ export class SyncService {
       return this.running;
     }
     this.running = (async () => {
-      // Yield first: without it the body (all synchronous) would finish and clear `running`
+      // Yield first: without it a run that ends at once (no folder) would clear `running`
       // before the assignment below, leaving a stale promise behind.
       await Promise.resolve();
       try {
-        let r = await this.run();
+        // A failed run does not cancel one asked for meanwhile (e.g. the folder was just changed).
+        let r = await this.run().catch((e: Error) => {
+          if (!this.again) throw e;
+          return { changed: [], wrote: false, devices: [] } as SyncResult;
+        });
         while (this.again) {
           this.again = false;
           const n = await this.run();
@@ -378,12 +424,13 @@ export class SyncService {
     const dir = this.dir();
     if (!dir) return { changed: [], wrote: false, devices: [] };
     try {
-      mkdirSync(dir, { recursive: true });
-      this.seen = this.fingerprint(dir);
-      const others = this.readOthers(dir);
+      await this.fs.mkdir(dir, { recursive: true });
+      this.seen = await this.fingerprint(dir);
+      const others = await this.readOthers(dir);
       const changed = this.merge(others);
       await this.openVaults(others);
       const wrote = await this.writeOwn(dir);
+      this.failures = this.retryAt = 0;
       const devices = others.map((d) => ({ deviceId: d.deviceId, deviceName: d.deviceName, writtenAt: d.writtenAt }));
       this.status = { lastSyncAt: new Date().toISOString(), lastError: null, lastChanges: changed.length ? changed : this.status.lastChanges, devices };
       if (changed.length) {
@@ -392,18 +439,18 @@ export class SyncService {
       }
       return { changed, wrote, devices };
     } catch (e) {
-      this.status.lastError = (e as Error).message;
+      this.failed(e as Error);
       throw e;
     }
   }
 
-  private readOthers(dir: string): DeviceFile[] {
+  private async readOthers(dir: string): Promise<DeviceFile[]> {
     const me = this.settings().deviceId;
     const out: DeviceFile[] = [];
-    for (const f of readdirSync(dir)) {
+    for (const f of await this.fs.readdir(dir)) {
       if (!f.endsWith('.json') || f === `${me}.json`) continue;
       try {
-        const d = JSON.parse(readFileSync(join(dir, f), 'utf8')) as DeviceFile;
+        const d = JSON.parse(await this.fs.readFile(join(dir, f), 'utf8')) as DeviceFile;
         if (d.format === FORMAT && d.deviceId && d.deviceId !== me) out.push(d);
       } catch {
         // Half-written or foreign file: try again next time.
@@ -521,10 +568,10 @@ export class SyncService {
     const snap = { ...this.snapshot(), vault: await this.vault() };
     const body = JSON.stringify({ ...snap, writtenAt: '' });
     const file = join(dir, `${snap.deviceId}.json`);
-    if (body === this.lastWritten && existsSync(file)) return false;
+    if (body === this.lastWritten && (await this.exists(file))) return false;
     const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(snap, null, 1));
-    renameSync(tmp, file);
+    await this.fs.writeFile(tmp, JSON.stringify(snap, null, 1));
+    await this.fs.rename(tmp, file);
     this.lastWritten = body;
     return true;
   }

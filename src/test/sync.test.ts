@@ -1,6 +1,7 @@
 /** Synchronization of guidelines, rules and shared account settings between computers via a folder. */
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fsp from 'node:fs/promises';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,6 +55,43 @@ afterEach(async () => {
   }
   pcs = [];
   rmSync(root, { recursive: true, force: true });
+});
+
+test('an unreachable shared folder never blocks the app and is not hammered', async () => {
+  const a = await computer('a', ['x@firma.cz']);
+  let down = false;
+  let calls = 0;
+  /** Like a disconnected network drive: every call hangs for a while, then fails. */
+  const gone = async () => {
+    calls++;
+    await new Promise((r) => setTimeout(r, 300));
+    throw Object.assign(new Error('network path not found'), { code: 'UNKNOWN' });
+  };
+  const wrap = <F extends (...x: never[]) => unknown>(f: F) => ((...x: never[]) => (down ? gone() : f(...x))) as unknown as F;
+  const fs = { mkdir: wrap(fsp.mkdir), readdir: wrap(fsp.readdir), readFile: wrap(fsp.readFile), rename: wrap(fsp.rename), stat: wrap(fsp.stat), writeFile: wrap(fsp.writeFile) };
+  a.sync.stop();
+  const s = new SyncService(a.core, { pollMs: 20, fs });
+  a.sync = s;
+  await s.syncNow();
+  down = true;
+  s.start();
+  // The event loop keeps running while the drive hangs.
+  let longest = 0;
+  let last = performance.now();
+  const beat = setInterval(() => {
+    longest = Math.max(longest, performance.now() - last);
+    last = performance.now();
+  }, 5);
+  await new Promise((r) => setTimeout(r, 1200));
+  clearInterval(beat);
+  assert.ok(longest < 200, `event loop blocked for ${Math.round(longest)} ms`);
+  assert.ok(calls >= 1 && calls <= 3, `${calls} calls to a dead folder`);
+  assert.match(s.getStatus().lastError ?? '', /network path/);
+  // Back online: a change made meanwhile is written.
+  down = false;
+  a.core.playbook.createGuideline({ title: 'Offline', body: 'x', scope: 'global', scopeValue: null }, 'vy');
+  assert.equal((await s.syncNow()).wrote, true);
+  assert.equal(s.getStatus().lastError, null);
 });
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
