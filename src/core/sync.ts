@@ -9,6 +9,7 @@ import type { AnnotationData } from './ai-store.js';
 import type { RemoteImageEntry } from './remote-images.js';
 import type { SharedAvatar } from './avatars.js';
 import type { ShortcutSettings } from './shortcuts.js';
+import type { UnsubscribeRecord } from './store.js';
 import type { AccountSettings, AiPolicy, ServerConfig } from './types.js';
 import { newSalt, open, passwordCode, seal, type Sealed } from './vault.js';
 
@@ -112,6 +113,13 @@ interface SharedNote {
   data: AnnotationData;
 }
 
+/**
+ * A newsletter unsubscribed from (or, deleted, forgotten again). Only what became of it travels; no
+ * computer repeats the request. Forgotten ones are kept here and not among the tombstones, because
+ * versions before 0.6.18 take a tombstone of an unknown kind for a rule's.
+ */
+type SharedUnsubscribe = UnsubscribeRecord & { account: string };
+
 interface DeviceFile {
   format: typeof FORMAT;
   version: 1;
@@ -124,6 +132,8 @@ interface DeviceFile {
   accounts: { email: string; updatedAt: string; prefs: SharedAccountPrefs }[];
   /** Notes on threads and messages (summary, priority, todo, reminder). */
   notes?: SharedNote[];
+  /** Newsletters unsubscribed from. */
+  unsubscribes?: SharedUnsubscribe[];
   /** Senders and messages allowed to load remote images. */
   remoteImages?: RemoteImageEntry[];
   /** Pictures the user set for senders (automatically found logos are not shared). */
@@ -196,9 +206,9 @@ export class SyncService {
   /** The last vault written, reused while its content stays the same (a new IV would rewrite the file). */
   private ownVault: { plain: string; pw: string; box: Sealed } | null = null;
   private onChange = (c: { kind: string; data?: Record<string, unknown> }) => {
-    // Local edits of guidelines, rules or account settings: share them soon. Our own imports also
+    // Local edits of guidelines, rules or account settings, and unsubscribing: share them soon. Our own imports also
     // land here; the next run then finds nothing new and writes nothing.
-    if (c.kind === 'playbook.updated' || c.kind === 'annotation.updated' || c.kind === 'account.updated' || c.kind === 'account.added' || c.kind === 'account.removed' || (c.kind === 'settings.updated' && !c.data?.['sync'] && !c.data?.['auto'])) this.schedule(1500);
+    if (c.kind === 'playbook.updated' || c.kind === 'annotation.updated' || c.kind === 'account.updated' || c.kind === 'account.added' || c.kind === 'account.removed' || (c.kind === 'message.updated' && c.data?.['unsubscribed']) || (c.kind === 'settings.updated' && !c.data?.['sync'] && !c.data?.['auto'])) this.schedule(1500);
   };
 
   constructor(
@@ -513,6 +523,13 @@ export class SyncService {
         ];
       }),
       accounts: this.core.listAccounts().map((a) => ({ email: a.email.toLowerCase(), updatedAt: this.core.store.prefsUpdatedAt(a.id), prefs: sharedPrefs(a) })),
+      unsubscribes: this.core.store.listUnsubscribed().flatMap(({ accountId, ...u }): SharedUnsubscribe[] => {
+        const account = this.emailOf(accountId);
+        if (!account) return [];
+        // A web address may hold a personal token and nobody needs it: each computer has it in the
+        // message. The mail address does travel, so that the message can be sent from any of them.
+        return [{ account, ...u, ...(u.deleted || u.method === 'mail' ? {} : { target: '' }) } as SharedUnsubscribe];
+      }),
       remoteImages: this.core.remoteImages.list(),
       avatars: this.core.avatars.listManual(),
       ...(this.core.shortcuts.get().updatedAt ? { shortcuts: this.core.shortcuts.get() } : {}),
@@ -670,6 +687,8 @@ export class SyncService {
 
     changed.push(...this.mergeNotes(others, tombs, localTombs));
 
+    changed.push(...this.mergeUnsubscribes(others));
+
     const images = this.core.remoteImages.merge(others.flatMap((d) => d.remoteImages ?? []));
     if (images) {
       changed.push(`vzdálené obrázky: ${images} ${images === 1 ? 'změna' : 'změn'}`);
@@ -702,6 +721,31 @@ export class SyncService {
       changed.push(`nastavení účtu ${a.email}`);
     }
     return changed;
+  }
+
+  /** Unsubscribes: per account and sender the newest record wins, a forgotten one included. */
+  private mergeUnsubscribes(others: DeviceFile[]): string[] {
+    const store = this.core.store;
+    const newest = new Map<string, SharedUnsubscribe>();
+    for (const d of others) for (const u of d.unsubscribes ?? []) {
+      const k = `${u.account}|${u.address}`;
+      if (!newest.has(k) || u.updatedAt > newest.get(k)!.updatedAt) newest.set(k, u);
+    }
+    const local = new Map(store.listUnsubscribed().map((u) => [`${u.accountId}|${u.address}`, u]));
+    const oldest = new Date(Date.now() - TOMBSTONE_DAYS * 86400_000).toISOString();
+    let n = 0;
+    for (const { account, ...u } of newest.values()) {
+      const accountId = this.accountIdOf(account);
+      if (!accountId) continue; // that account is not on this computer
+      if (u.deleted && u.updatedAt < oldest) continue; // expired here, not to be brought back
+      const cur = local.get(`${accountId}|${u.address}`);
+      if (cur && cur.updatedAt >= u.updatedAt) continue;
+      store.syncUnsubscribed(accountId, u);
+      if (!u.deleted || (cur && !cur.deleted)) n++;
+    }
+    if (!n) return [];
+    this.core.emit('change', store.recordChange('settings.updated', null, 'sync', { sync: true, unsubscribed: true }));
+    return [`odhlášené odběry: ${n} ${n === 1 ? 'změna' : 'změn'}`];
   }
 
   /** Notes: newest change wins, deletions travel; matched to the local account by e-mail. */

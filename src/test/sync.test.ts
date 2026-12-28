@@ -343,3 +343,67 @@ test('keyboard shortcuts travel between computers; the newest set wins, a reset 
   assert.deepEqual(a.core.shortcuts.get().bindings, {}, 'reset to defaults travels');
   assert.deepEqual((await b.sync.syncNow()).changed, [], 'nothing bounces');
 });
+
+test('unsubscribes travel: what became of them, not the request or its link; a forgotten one too', async () => {
+  const a = await computer('a', ['x@firma.cz', 'jen-a@firma.cz']);
+  const b = await computer('b', ['x@firma.cz']);
+  const state = (p: Pc) => p.core.store.listUnsubscribed().filter((u) => !u.deleted).map((u) => [u.accountId, u.address, u.deleted ? '' : u.state]);
+  const ax = a.acc('x@firma.cz');
+  const bx = b.acc('x@firma.cz');
+  a.core.store.saveUnsubscribed(ax, 'News@Shop.cz', { method: 'page', state: 'pending', target: 'https://shop.cz/u?token=tajne', detail: '' });
+  a.core.store.saveUnsubscribed(ax, 'mail@nl.cz', { method: 'mail', state: 'pending', target: 'leave@nl.cz', detail: '' });
+  a.core.store.saveUnsubscribed(a.acc('jen-a@firma.cz'), 'news@shop.cz', { method: 'oneClick', state: 'done', target: 'https://shop.cz/1', detail: 'HTTP 200' });
+  await a.sync.syncNow();
+  const file = readFileSync(join(shared, SYNC_DIR, `${a.sync.settings().deviceId}.json`), 'utf8');
+  assert.doesNotMatch(file, /tajne|https:\/\/shop/, 'links stay home');
+  assert.deepEqual((await b.sync.syncNow()).changed, ['odhlášené odběry: 2 změn']);
+  assert.deepEqual(state(b), [[bx, 'mail@nl.cz', 'pending'], [bx, 'news@shop.cz', 'pending']]);
+  assert.deepEqual((await b.sync.syncNow()).changed, [], 'nothing bounces');
+  assert.equal((await b.sync.syncNow()).wrote, false);
+
+  // Finished on the other computer: on the page, and by sending the message.
+  await tick();
+  b.core.store.finishUnsubscribed(bx, 'news@shop.cz');
+  assert.equal(b.core.store.finishUnsubscribedByMail(bx, ['Leave@nl.cz']), true);
+  assert.equal(b.core.store.finishUnsubscribedByMail(bx, ['leave@nl.cz']), false);
+  await b.sync.syncNow();
+  assert.deepEqual((await a.sync.syncNow()).changed, ['odhlášené odběry: 2 změn']);
+  assert.deepEqual(state(a).filter((x) => x[0] === ax), [[ax, 'mail@nl.cz', 'done'], [ax, 'news@shop.cz', 'done']]);
+
+  // Forgotten on A: gone on B, and B does not bring it back.
+  await tick();
+  a.core.store.forgetUnsubscribed(ax, 'news@shop.cz');
+  await a.sync.syncNow();
+  assert.deepEqual((await b.sync.syncNow()).changed, ['odhlášené odběry: 1 změna']);
+  assert.deepEqual(state(b), [[bx, 'mail@nl.cz', 'done']]);
+  assert.deepEqual((await a.sync.syncNow()).changed, []);
+  assert.deepEqual((await b.sync.syncNow()).changed, []);
+  // Versions before this one would take an unknown tombstone for a deleted rule.
+  assert.deepEqual(a.sync.snapshot().tombstones, []);
+
+  // Unsubscribed again later: that counts more than the forgetting.
+  await tick();
+  b.core.store.saveUnsubscribed(bx, 'news@shop.cz', { method: 'oneClick', state: 'done', target: 'https://shop.cz/1', detail: 'HTTP 200' });
+  await b.sync.syncNow();
+  await a.sync.syncNow();
+  assert.ok(state(a).some((x) => x[0] === ax && x[1] === 'news@shop.cz' && x[2] === 'done'));
+  assert.equal(b.core.store.listUnsubscribed().filter((u) => u.address === 'news@shop.cz').length, 1, 'no tombstone left beside it');
+});
+
+test('unsubscribing is shared by itself, and a file from an older version without the list is fine', async () => {
+  const a = await computer('a', ['x@firma.cz']);
+  const b = await computer('b', ['x@firma.cz']);
+  const ax = a.acc('x@firma.cz');
+  a.core.store.saveUnsubscribed(ax, 'news@shop.cz', { method: 'page', state: 'done', target: '', detail: '' });
+  a.core.emit('change', a.core.store.recordChange('message.updated', ax, 1, { unsubscribed: true }));
+  // Shared after the 1.5 s debounce, without asking for a run.
+  const deadline = Date.now() + 8000;
+  const mine = () => readFileSync(join(shared, SYNC_DIR, `${a.sync.settings().deviceId}.json`), 'utf8');
+  while (!mine().includes('news@shop.cz') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  assert.match(mine(), /news@shop\.cz/);
+
+  const old = JSON.parse(mine()) as Record<string, unknown>;
+  delete old['unsubscribes'];
+  await fsp.writeFile(join(shared, SYNC_DIR, 'stary.json'), JSON.stringify({ ...old, deviceId: 'stary', deviceName: 'stary' }));
+  assert.deepEqual((await b.sync.syncNow()).changed, ['odhlášené odběry: 1 změna']);
+});

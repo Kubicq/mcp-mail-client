@@ -797,7 +797,8 @@ export class EmailCore extends EventEmitter<CoreEvents> {
         }
       }
     }
-    this.store.finishUnsubscribedByMail(account.id, built.envelope.to);
+    if (this.store.finishUnsubscribedByMail(account.id, built.envelope.to))
+      this.emit('change', this.store.recordChange('message.updated', account.id, built.messageId, { unsubscribed: true }));
     if (original) await this.setFlags([original.id], { answered: true }).catch(() => undefined);
     this.emit(
       'change',

@@ -146,7 +146,7 @@ src/
     ai-store.ts         audit log, fronta odeslání, poznámky AI, kontakty, stav vláken
     playbook.ts         pokyny pro AI, pravidla pošty, návrhy od AI, historie verzí
     habits.ts           deník akcí uživatele a návrhy pravidel z opakovaného chování
-    sync.ts             synchronizace pokynů, pravidel a nastavení AI mezi počítači přes složku
+    sync.ts             synchronizace pokynů, pravidel, odhlášených odběrů a nastavení AI mezi počítači přes složku
     extract.ts          text z příloh (PDF, HTML, text, EML), odstranění citací
     discover.ts         automatické zjištění IMAP/SMTP serverů z e-mailové adresy
   mcp/

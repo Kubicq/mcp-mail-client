@@ -43,6 +43,12 @@ const trackingOf = (s: string | null): Tracking | null => {
   return t && t.url ? t : null;
 };
 
+/** An unsubscribe as computers share it: what was done, or that it was forgotten. */
+export type UnsubscribeRecord = { address: string; updatedAt: string } & (
+  | { deleted: true }
+  | { deleted?: undefined; method: UnsubscribeStatus['method']; state: 'done' | 'pending'; target: string; detail: string }
+);
+
 /** Senders may take a few days to act on an unsubscribe; newsletters that come later mean it did not work. */
 export const UNSUBSCRIBE_GRACE_DAYS = 5;
 
@@ -610,6 +616,7 @@ export class Store {
       u.target,
       u.detail,
     ]);
+    this.db.run(`DELETE FROM sync_tombstones WHERE kind = 'unsubscribe' AND uid = ?`, [`${accountId}|${address.toLowerCase()}`]);
   }
 
   /** The user finished it on the sender's page. */
@@ -617,17 +624,62 @@ export class Store {
     this.db.run("UPDATE unsubscribes SET state = 'done', at = ? WHERE account_id = ? AND address = ?", [new Date().toISOString(), accountId, address.toLowerCase()]);
   }
 
-  /** A message went to these addresses: an unsubscribe waiting to be sent to one of them is done. */
-  finishUnsubscribedByMail(accountId: string, to: string[]): void {
-    if (!to.length) return;
-    this.db.run(
+  /**
+   * A message went to these addresses: an unsubscribe waiting to be sent to one of them is done.
+   * Returns whether there was one.
+   */
+  finishUnsubscribedByMail(accountId: string, to: string[]): boolean {
+    if (!to.length) return false;
+    const r = this.db.run(
       `UPDATE unsubscribes SET state = 'done', at = ? WHERE account_id = ? AND method = 'mail' AND state = 'pending' AND target IN (${to.map(() => '?').join(',')})`,
       [new Date().toISOString(), accountId, ...to.map((a) => a.toLowerCase())],
     );
+    return Number(r.changes) > 0;
   }
 
+  /** Forget it here; a tombstone makes the other computers forget it too. */
   forgetUnsubscribed(accountId: string, address: string): void {
-    this.db.run('DELETE FROM unsubscribes WHERE account_id = ? AND address = ?', [accountId, address.toLowerCase()]);
+    this.syncUnsubscribed(accountId, { address: address.toLowerCase(), updatedAt: new Date().toISOString(), deleted: true });
+  }
+
+  /** Every unsubscribe known here and every forgotten one, for sharing between computers. */
+  listUnsubscribed(): (UnsubscribeRecord & { accountId: string })[] {
+    const live = this.db.all('SELECT * FROM unsubscribes ORDER BY account_id, address').map((r) => ({
+      accountId: r['account_id'] as string,
+      address: r['address'] as string,
+      updatedAt: r['at'] as string,
+      method: r['method'] as UnsubscribeStatus['method'],
+      state: r['state'] as 'done' | 'pending',
+      target: r['target'] as string,
+      detail: r['detail'] as string,
+    }));
+    const gone = this.db.all("SELECT uid, deleted_at FROM sync_tombstones WHERE kind = 'unsubscribe' ORDER BY uid").map((r) => {
+      const [accountId, address] = (r['uid'] as string).split(/\|(.*)/s) as [string, string];
+      return { accountId, address, updatedAt: r['deleted_at'] as string, deleted: true as const };
+    });
+    return [...live, ...gone];
+  }
+
+  /** Store a record as it is, with its own time: one made on another computer, or a deletion. */
+  syncUnsubscribed(accountId: string, u: UnsubscribeRecord): void {
+    const uid = `${accountId}|${u.address}`;
+    this.db.transaction(() => {
+      if (u.deleted) {
+        this.db.run('DELETE FROM unsubscribes WHERE account_id = ? AND address = ?', [accountId, u.address]);
+        this.db.run("INSERT OR REPLACE INTO sync_tombstones (kind, uid, deleted_at) VALUES ('unsubscribe', ?, ?)", [uid, u.updatedAt]);
+        return;
+      }
+      this.db.run('INSERT OR REPLACE INTO unsubscribes (account_id, address, at, method, state, target, detail) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+        accountId,
+        u.address,
+        u.updatedAt,
+        u.method,
+        u.state,
+        u.target,
+        u.detail,
+      ]);
+      this.db.run("DELETE FROM sync_tombstones WHERE kind = 'unsubscribe' AND uid = ?", [uid]);
+    });
   }
 
   /**

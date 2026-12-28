@@ -55,7 +55,7 @@ Aplikace sama nabídne Z: a Google Disk, pokud je najde; jinak **Vybrat složku�
 vyber stejné místo.
 
 - Sdílí se **pokyny pro AI**, **pravidla pošty**, **poznámky a úkoly**, **povolené obrázky z internetu**
-  (u zprávy i odesílatele), **vlastní obrázky odesílatelů** a u účtů **oprávnění AI, podpisy, formát zpráv a mazání koše**.
+  (u zprávy i odesílatele), **vlastní obrázky odesílatelů**, **odhlášené odběry** a u účtů **oprávnění AI, podpisy, formát zpráv a mazání koše**.
   Účty se párují podle e-mailové adresy, takže je na každém počítači přidej se stejnou adresou.
 - **Celé účty i s hesly a servery** se přenesou, když v části **Účty mezi počítači** nastavíš **heslo synchronizace**
   (aspoň 8 znaků, na všech počítačích stejné). Účty se do složky zapíšou jen zašifrované tímto heslem
@@ -68,8 +68,11 @@ vyber stejné místo.
   najdeš v **Historii** pravidla nebo pokynu (autor „synchronizace (jméno počítače)“).
 - Stejné pravidlo vytvořené ručně na dvou počítačích se při prvním propojení spojí do jednoho.
 - Pravidlo pro účet, který na některém počítači není, se tam nepoužije, ale na ostatních zůstane.
+- U **odhlášených odběrů** se přenáší jen to, jak odhlášení dopadlo (i když záznam zapomeneš). Samotná žádost se
+  z dalšího počítače znovu neposílá a webový odkaz na odhlášení se do složky neukládá. Přenáší se mezi počítači,
+  které mají verzi s touto funkcí.
 - Každý počítač zapisuje jen do svého souboru v podsložce `emailApp-sync`, proto nevznikají konflikty.
-  Kdo má do složky přístup, vidí v ní tvoje pravidla a pokyny (hesla tam nejsou).
+  Kdo má do složky přístup, vidí v ní tvoje pravidla a pokyny i to, od koho ses odhlásil (hesla tam nejsou).
 
 ---
 

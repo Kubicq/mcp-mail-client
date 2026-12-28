@@ -527,7 +527,7 @@ export class PlaybookStore {
 
   /** Deleted guidelines/rules since `since` (default: all kept). */
   listTombstones(): { kind: 'guideline' | 'rule' | 'note'; uid: string; deletedAt: string }[] {
-    return this.db.all('SELECT * FROM sync_tombstones').map((r) => ({ kind: r['kind'] as 'guideline' | 'rule' | 'note', uid: r['uid'] as string, deletedAt: r['deleted_at'] as string }));
+    return this.db.all("SELECT * FROM sync_tombstones WHERE kind IN ('guideline', 'rule', 'note')").map((r) => ({ kind: r['kind'] as 'guideline' | 'rule' | 'note', uid: r['uid'] as string, deletedAt: r['deleted_at'] as string }));
   }
 
   /** Forget deletions older than `before` (they have reached the other computers by then). */
